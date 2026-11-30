@@ -1,0 +1,1726 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KONTROL — Device Inspector UI Redesign</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%236366f1'/%3E%3Ctext x='8' y='12' text-anchor='middle' font-size='10' font-family='Arial' fill='white'%3EK%3C/text%3E%3C/svg%3E" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #080a0f;
+        --surface: #0d111b;
+        --surface-2: #111827;
+        --surface-3: #151e30;
+        --border: #263149;
+        --border-soft: #1b2538;
+        --text: #f8fafc;
+        --muted: #8f9bb0;
+        --faint: #5e6a80;
+        --accent: #818cf8;
+        --accent-strong: #6366f1;
+        --live: #34d399;
+        --pressed: #f59e0b;
+        --danger: #fb7185;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        min-width: 1120px;
+        height: 100vh;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 13px;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      button, input, select { font: inherit; }
+      button { cursor: pointer; }
+
+      /* App Shell - Native titlebar preserved in WPF, so shell starts cleanly at top */
+      .app-shell {
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+      }
+
+      /* Top Header Bar */
+      .topbar {
+        height: 54px;
+        flex: 0 0 54px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 22px;
+        border-bottom: 1px solid var(--border-soft);
+        background: rgba(9, 12, 19, 0.94);
+      }
+
+      .brand { display: flex; align-items: center; gap: 11px; }
+      .brand-mark {
+        width: 28px;
+        height: 28px;
+        display: grid;
+        place-items: center;
+        border: 1px solid rgba(129, 140, 248, 0.5);
+        border-radius: 7px;
+        background: rgba(99, 102, 241, 0.12);
+        color: var(--accent);
+        font-size: 13px;
+        font-weight: 800;
+      }
+      .brand-titles { display: flex; align-items: baseline; gap: 10px; }
+      .brand-name { font-size: 13px; font-weight: 800; letter-spacing: 0.12em; color: var(--text); }
+      .brand-subtitle { color: var(--muted); font-size: 11px; font-weight: 500; }
+
+      .topbar-actions { display: flex; align-items: center; gap: 12px; }
+      .readonly-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 5px 11px;
+        border: 1px solid rgba(52, 211, 153, 0.25);
+        border-radius: 999px;
+        background: rgba(6, 78, 59, 0.18);
+        color: #a7f3d0;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .status-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--live);
+        box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.15);
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        height: 32px;
+        padding: 0 12px;
+        border: 1px solid #34415d;
+        border-radius: 7px;
+        background: #121a2b;
+        color: #dbe4f2;
+        font-size: 11px;
+        font-weight: 700;
+        transition: all 0.14s ease;
+      }
+      .btn:hover { border-color: #6674a6; background: #17223a; }
+      .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .btn-primary {
+        border-color: rgba(129, 140, 248, 0.6);
+        background: var(--accent-strong);
+        color: #fff;
+      }
+      .btn-primary:hover { background: #4f46e5; border-color: #a5b4fc; }
+      .btn-ghost {
+        border-color: transparent;
+        background: transparent;
+        color: var(--muted);
+      }
+      .btn-ghost:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); }
+
+      /* Main Workspace Split: Left Device Sidebar + Right Diagnostic Stage */
+      .workspace {
+        flex: 1 1 0;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 288px minmax(0, 1fr);
+      }
+
+      /* Left Sidebar: Connected Devices & Catalog Status */
+      .sidebar {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        padding: 18px 16px;
+        border-right: 1px solid var(--border-soft);
+        background: rgba(11, 15, 24, 0.88);
+      }
+
+      .sidebar-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+      .eyebrow {
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+      .count-badge {
+        padding: 2px 7px;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        background: var(--surface-2);
+        color: var(--accent);
+        font-family: Consolas, monospace;
+        font-size: 10px;
+        font-weight: 700;
+      }
+
+      .device-list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding-right: 2px;
+      }
+
+      .device-item {
+        width: 100%;
+        text-align: left;
+        padding: 11px 12px;
+        border: 1px solid var(--border-soft);
+        border-radius: 9px;
+        background: rgba(17, 24, 39, 0.45);
+        color: var(--text);
+        transition: all 0.14s ease;
+        position: relative;
+      }
+      .device-item:hover {
+        border-color: #34415d;
+        background: rgba(21, 30, 48, 0.72);
+      }
+      .device-item.is-active {
+        border-color: rgba(129, 140, 248, 0.68);
+        background: rgba(49, 46, 129, 0.22);
+        box-shadow: inset 3px 0 0 var(--accent);
+      }
+      .device-item-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 5px;
+      }
+      .device-item-title {
+        font-size: 12px;
+        font-weight: 700;
+        color: #f1f5f9;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .device-item-meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--muted);
+        font-family: Consolas, monospace;
+        font-size: 10px;
+        margin-bottom: 7px;
+      }
+      .device-item-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 6px;
+        border-radius: 4px;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: #cbd5e1;
+      }
+      .tag-verified {
+        border-color: rgba(52, 211, 153, 0.35);
+        background: rgba(6, 78, 59, 0.24);
+        color: #6ee7b7;
+      }
+      .tag-partial {
+        border-color: rgba(245, 158, 11, 0.38);
+        background: rgba(146, 86, 9, 0.22);
+        color: #fcd34d;
+      }
+      .tag-generic {
+        border-color: rgba(148, 163, 184, 0.3);
+        background: rgba(30, 41, 59, 0.45);
+        color: #94a3b8;
+      }
+
+      .sidebar-footer {
+        margin-top: 14px;
+        padding-top: 14px;
+        border-top: 1px solid var(--border-soft);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .catalog-box {
+        padding: 10px 11px;
+        border: 1px solid var(--border-soft);
+        border-radius: 8px;
+        background: rgba(13, 17, 27, 0.85);
+      }
+      .catalog-box-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 4px;
+      }
+      .catalog-box-title {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #cbd5e1;
+      }
+      .catalog-box-copy {
+        margin: 0;
+        color: var(--muted);
+        font-size: 10px;
+        line-height: 1.45;
+      }
+      .catalog-box-actions {
+        margin-top: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .link-btn {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--accent);
+        font-size: 10px;
+        font-weight: 700;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+
+      /* Right Main Content Area */
+      .content-area {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        background:
+          radial-gradient(circle at 75% 15%, rgba(30, 41, 59, 0.35), transparent 45%),
+          var(--bg);
+      }
+
+      /* Selected Device Header & Stepper Navigation */
+      .device-banner {
+        padding: 18px 26px 0;
+        border-bottom: 1px solid var(--border-soft);
+        background: rgba(13, 17, 27, 0.65);
+      }
+      .device-banner-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+      .device-title-group h1 {
+        margin: 0;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .device-subtitle {
+        margin: 5px 0 0;
+        color: var(--muted);
+        font-family: Consolas, monospace;
+        font-size: 11px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .profile-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 9px;
+        border-radius: 6px;
+        font-family: Inter, sans-serif;
+        font-size: 11px;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+        color: #e2e8f0;
+      }
+
+      /* Workflow Navigation Tabs */
+      .nav-tabs {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .nav-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 14px;
+        border: 1px solid transparent;
+        border-bottom: 2px solid transparent;
+        border-radius: 7px 7px 0 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 600;
+        transition: all 0.14s ease;
+      }
+      .nav-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.03); }
+      .nav-tab.is-active {
+        color: var(--text);
+        background: rgba(17, 24, 39, 0.85);
+        border-color: var(--border-soft);
+        border-bottom-color: var(--accent);
+      }
+      .step-num {
+        width: 18px;
+        height: 18px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: var(--surface-3);
+        color: var(--muted);
+        font-family: Consolas, monospace;
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .nav-tab.is-active .step-num {
+        background: var(--accent-strong);
+        color: #fff;
+      }
+      .tab-pill {
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: var(--surface-3);
+        color: #cbd5e1;
+        font-family: Consolas, monospace;
+        font-size: 10px;
+      }
+
+      /* Scrollable View Container */
+      .view-viewport {
+        flex: 1 1 0;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 22px 26px 26px;
+        scrollbar-width: thin;
+        scrollbar-color: #34415d transparent;
+      }
+      .view-panel { display: none; flex-direction: column; gap: 18px; }
+      .view-panel.is-active { display: flex; }
+
+      /* Cards & Grids */
+      .card {
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        background: rgba(13, 17, 27, 0.88);
+        padding: 16px 18px;
+      }
+      .card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      .card-title {
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #dbe4f2;
+      }
+      .card-sub {
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .kpi-card {
+        border: 1px solid var(--border-soft);
+        border-radius: 10px;
+        background: rgba(17, 24, 39, 0.58);
+        padding: 13px 15px;
+      }
+      .kpi-label {
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        margin-bottom: 6px;
+      }
+      .kpi-value {
+        font-size: 21px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+      .kpi-note {
+        margin-top: 4px;
+        color: var(--faint);
+        font-size: 10px;
+        line-height: 1.35;
+      }
+
+      .info-callout {
+        display: flex;
+        align-items: flex-start;
+        gap: 11px;
+        padding: 11px 14px;
+        border: 1px solid rgba(129, 140, 248, 0.28);
+        border-radius: 9px;
+        background: rgba(49, 46, 129, 0.14);
+        color: #cbd5e1;
+        font-size: 11px;
+        line-height: 1.5;
+      }
+      .info-callout strong { color: #e0e7ff; }
+      .info-icon {
+        width: 18px;
+        height: 18px;
+        flex: 0 0 18px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: rgba(129, 140, 248, 0.22);
+        color: var(--accent);
+        font-weight: 800;
+        font-size: 11px;
+        margin-top: 1px;
+      }
+
+      .warn-callout {
+        border-color: rgba(245, 158, 11, 0.35);
+        background: rgba(146, 86, 9, 0.16);
+      }
+      .warn-callout .info-icon {
+        background: rgba(245, 158, 11, 0.22);
+        color: var(--pressed);
+      }
+
+      /* Overview Split: Physical Layout Map + Live Axes/Hats */
+      .overview-split {
+        display: grid;
+        grid-template-columns: minmax(340px, 1.05fr) minmax(360px, 1fr);
+        gap: 16px;
+        align-items: start;
+      }
+
+      /* Interactive Hardware Diagram Stage */
+      .hardware-stage {
+        position: relative;
+        border: 1px solid var(--border-soft);
+        border-radius: 9px;
+        background:
+          linear-gradient(rgba(255,255,255,.018) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255,255,255,.018) 1px, transparent 1px),
+          radial-gradient(circle at 50% 48%, rgba(30, 41, 59, 0.65), transparent 65%),
+          #070a10;
+        background-size: 28px 28px, 28px 28px, auto, auto;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .hardware-svg-wrap {
+        width: 100%;
+        max-width: 380px;
+        aspect-ratio: 380 / 340;
+        position: relative;
+      }
+      .hardware-svg-wrap svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      /* Callout Nodes on Hardware Map */
+      .hw-node { cursor: pointer; transition: all 0.14s ease; }
+      .hw-node circle.node-bg, .hw-node rect.node-bg {
+        fill: #111827;
+        stroke: #3b4661;
+        stroke-width: 1.5;
+        transition: all 0.14s ease;
+      }
+      .hw-node text {
+        fill: #cbd5e1;
+        font-family: Consolas, monospace;
+        font-size: 9px;
+        font-weight: 700;
+        text-anchor: middle;
+        dominant-baseline: central;
+        pointer-events: none;
+      }
+      .hw-node.is-active circle.node-bg, .hw-node.is-active rect.node-bg {
+        fill: rgba(245, 158, 11, 0.28);
+        stroke: var(--pressed);
+        stroke-width: 2;
+        filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.65));
+      }
+      .hw-node.is-active text { fill: #fde68a; }
+      .hw-node.is-verified circle.node-bg, .hw-node.is-verified rect.node-bg {
+        stroke: var(--live);
+      }
+
+      .attribution-bar {
+        width: 100%;
+        margin-top: 10px;
+        padding-top: 9px;
+        border-top: 1px solid var(--border-soft);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        color: var(--faint);
+        font-size: 10px;
+      }
+
+      /* Live Gimbal + Axis Bars */
+      .gimbal-and-axes {
+        display: grid;
+        grid-template-columns: 124px minmax(0, 1fr);
+        gap: 14px;
+        align-items: center;
+        margin-bottom: 16px;
+      }
+      .radar { position: relative; width: 124px; height: 124px; }
+      .radar svg { width: 100%; height: 100%; display: block; }
+      .radar .radar-ring { fill: rgba(15, 23, 42, 0.65); stroke: #334155; stroke-width: 1; }
+      .radar .radar-ring.inner { fill: none; stroke: #263149; stroke-dasharray: 2 3; }
+      .radar .radar-cross { stroke: #263149; stroke-width: 1; }
+      .radar .radar-dot {
+        fill: var(--accent);
+        stroke: #c7d2fe;
+        stroke-width: 1.5;
+        filter: drop-shadow(0 0 5px rgba(129, 140, 248, 0.85));
+      }
+      .radar-label { position: absolute; color: var(--faint); font-family: Consolas, monospace; font-size: 9px; }
+      .radar-label.x { right: 5px; bottom: 48%; }
+      .radar-label.y { top: 4px; left: 48%; }
+
+      .axis-list { display: grid; gap: 9px; }
+      .axis-row {
+        display: grid;
+        grid-template-columns: 112px minmax(0, 1fr) 54px;
+        gap: 8px;
+        align-items: center;
+      }
+      .axis-name {
+        color: #cbd5e1;
+        font-size: 11px;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .axis-name small {
+        display: block;
+        color: var(--faint);
+        font-family: Consolas, monospace;
+        font-size: 9px;
+      }
+      .axis-track {
+        position: relative;
+        height: 6px;
+        overflow: hidden;
+        border-radius: 4px;
+        background: #1e293b;
+      }
+      .axis-track.signed::after {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 50%;
+        width: 1px;
+        background: #64748b;
+      }
+      .axis-fill {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: var(--value, 50%);
+        border-radius: inherit;
+        background: var(--accent-strong);
+      }
+      .axis-track.signed .axis-fill {
+        left: var(--left, 50%);
+        width: var(--signed-width, 0%);
+        background: var(--accent);
+      }
+      .axis-value {
+        color: #e2e8f0;
+        font-family: Consolas, monospace;
+        font-size: 10px;
+        text-align: right;
+      }
+
+      /* POV Hats Grid */
+      .pov-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border-soft);
+      }
+      .pov-cell {
+        padding: 8px 9px;
+        border: 1px solid var(--border-soft);
+        border-radius: 7px;
+        background: rgba(17, 24, 39, 0.55);
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .pov-compass {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        border: 1px solid #334155;
+        background: #0b101b;
+        position: relative;
+        flex: 0 0 26px;
+      }
+      .pov-pip {
+        position: absolute;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #475569;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+      }
+      .pov-cell.is-active .pov-pip {
+        background: var(--live);
+        box-shadow: 0 0 6px var(--live);
+      }
+      .pov-meta strong { display: block; font-size: 10px; color: #dbe4f2; }
+      .pov-meta span { font-family: Consolas, monospace; font-size: 9px; color: var(--muted); }
+
+      /* Buttons Matrix View (128 slots handled cleanly) */
+      .toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .filter-pills { display: flex; gap: 6px; }
+      .pill-btn {
+        padding: 5px 10px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface-2);
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .pill-btn.is-active {
+        border-color: rgba(129, 140, 248, 0.65);
+        background: rgba(49, 46, 129, 0.25);
+        color: #e0e7ff;
+      }
+
+      .button-matrix {
+        display: grid;
+        grid-template-columns: repeat(16, minmax(0, 1fr));
+        gap: 6px;
+      }
+      .slot-tile {
+        aspect-ratio: 1;
+        min-height: 36px;
+        border: 1px solid #263149;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, 0.72);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        position: relative;
+        transition: all 0.1s ease;
+        user-select: none;
+      }
+      .slot-tile:hover { border-color: #4f5d7e; }
+      .slot-tile.is-mapped { border-color: #364566; background: rgba(23, 33, 56, 0.85); }
+      .slot-tile.is-seen { border-color: rgba(52, 211, 153, 0.45); }
+      .slot-tile.is-pressed {
+        border-color: var(--pressed);
+        background: rgba(245, 158, 11, 0.28);
+        box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
+      }
+      .slot-num {
+        font-family: Consolas, monospace;
+        font-size: 10px;
+        font-weight: 700;
+        color: #cbd5e1;
+      }
+      .slot-tile.is-pressed .slot-num { color: #fde68a; }
+      .slot-tag {
+        font-size: 8px;
+        color: var(--faint);
+        max-width: 90%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .slot-tile.is-mapped .slot-tag { color: var(--accent); }
+
+      /* Guided Input Tour View */
+      .tour-progress-bar {
+        height: 8px;
+        border-radius: 999px;
+        background: #1e293b;
+        overflow: hidden;
+        margin: 10px 0 6px;
+      }
+      .tour-progress-fill {
+        height: 100%;
+        width: 46%;
+        background: linear-gradient(90deg, var(--accent-strong), var(--live));
+        border-radius: inherit;
+        transition: width 0.25s ease;
+      }
+      .tour-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+      .check-list {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .check-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        border: 1px solid var(--border-soft);
+        border-radius: 7px;
+        background: rgba(17, 24, 39, 0.55);
+        font-size: 11px;
+      }
+      .check-row.is-verified {
+        border-color: rgba(52, 211, 153, 0.32);
+        background: rgba(6, 78, 59, 0.16);
+      }
+      .check-status {
+        font-family: Consolas, monospace;
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .check-status.done { color: var(--live); }
+      .check-status.pending { color: var(--muted); }
+
+      /* Technical Details Table */
+      .tech-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11px;
+      }
+      .tech-table th {
+        text-align: left;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .tech-table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border-soft);
+        font-family: Consolas, monospace;
+        font-size: 11px;
+        color: #cbd5e1;
+      }
+      .tech-table tr:last-child td { border-bottom: 0; }
+
+      /* Diagnostic Report Preview */
+      .code-preview {
+        padding: 14px;
+        border: 1px solid var(--border-soft);
+        border-radius: 8px;
+        background: #070a10;
+        color: #94a3b8;
+        font-family: Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.55;
+        white-space: pre;
+        overflow-x: auto;
+      }
+
+      /* Bottom Status Bar */
+      .statusbar {
+        height: 30px;
+        flex: 0 0 30px;
+        padding: 0 22px;
+        border-top: 1px solid var(--border-soft);
+        background: #090c13;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .statusbar-left, .statusbar-right { display: flex; align-items: center; gap: 14px; }
+      .warn-link {
+        color: #fbbf24;
+        background: none;
+        border: 0;
+        padding: 0;
+        font-size: 11px;
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Top Bar (Native Windows titlebar sits above this in WPF) -->
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">◆</div>
+          <div class="brand-titles">
+            <span class="brand-name">KONTROL</span>
+            <span class="brand-subtitle">Device Inspector · Read-Only Hardware Diagnostics</span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="readonly-pill" title="Uses a temporary DirectInput event buffer only. Never modifies device firmware, settings, or uploads data.">
+            <span class="status-dot"></span>
+            <span>Read-Only · Local Session</span>
+          </div>
+          <button id="btn-sim-pulse" class="btn" type="button" title="Simulate live stick movement and button presses in this HTML sketch">
+            ⚡ Simulate Live Input
+          </button>
+          <button id="btn-refresh" class="btn btn-primary" type="button">
+            ↻ Refresh Devices
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Split Workspace -->
+      <div class="workspace">
+        <!-- Left Sidebar: Attached Controllers & Catalog Cache -->
+        <aside class="sidebar" aria-label="Connected controllers">
+          <div class="sidebar-header">
+            <span class="eyebrow">Connected Controllers</span>
+            <span class="count-badge" id="device-count-badge">3 FOUND</span>
+          </div>
+
+          <div class="device-list" id="device-list" role="listbox" aria-label="Select a controller">
+            <button class="device-item is-active" type="button" data-device="vkb-l" role="option" aria-selected="true">
+              <div class="device-item-top">
+                <span class="device-item-title">VKBsim Gladiator EVO L</span>
+              </div>
+              <div class="device-item-meta">
+                <span>DirectInput</span><span>·</span><span>VID:231D PID:0201</span>
+              </div>
+              <div class="device-item-tags">
+                <span class="tag tag-partial">Layout: Partial Match</span>
+                <span class="tag">6 Axes · 128 Slots</span>
+              </div>
+            </button>
+
+            <button class="device-item" type="button" data-device="vkb-r" role="option" aria-selected="false">
+              <div class="device-item-top">
+                <span class="device-item-title">VKBsim Gladiator EVO R</span>
+              </div>
+              <div class="device-item-meta">
+                <span>DirectInput</span><span>·</span><span>VID:231D PID:0200</span>
+              </div>
+              <div class="device-item-tags">
+                <span class="tag tag-verified">Layout: Matched</span>
+                <span class="tag">6 Axes · 128 Slots</span>
+              </div>
+            </button>
+
+            <button class="device-item" type="button" data-device="xbox" role="option" aria-selected="false">
+              <div class="device-item-top">
+                <span class="device-item-title">Controller (Xbox Wireless)</span>
+              </div>
+              <div class="device-item-meta">
+                <span>DirectInput / XInput</span><span>·</span><span>VID:045E PID:0B13</span>
+              </div>
+              <div class="device-item-tags">
+                <span class="tag tag-generic">Generic + SDL Ref</span>
+                <span class="tag">5 Axes · 16 Slots</span>
+              </div>
+            </button>
+          </div>
+
+          <div class="sidebar-footer">
+            <div class="catalog-box">
+              <div class="catalog-box-top">
+                <span class="catalog-box-title">Reference Catalog</span>
+                <span class="tag tag-verified">Offline Ready</span>
+              </div>
+              <p class="catalog-box-copy">
+                Joystick Gobloon profiles + SDL GameControllerDB cached locally. No device IDs are ever transmitted.
+              </p>
+              <div class="catalog-box-actions">
+                <span style="color: var(--faint); font-family: Consolas, monospace; font-size: 9px;">Cache: v2026.11</span>
+                <button id="btn-update-catalog" class="link-btn" type="button">Check catalog update</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Diagnostic Stage -->
+        <main class="content-area">
+          <div class="device-banner">
+            <div class="device-banner-top">
+              <div class="device-title-group">
+                <h1>
+                  <span id="hdr-device-name">VKBsim Gladiator EVO L</span>
+                  <span id="hdr-confidence-tag" class="tag tag-partial">Profile: Partial / Unverified Slots</span>
+                </h1>
+                <div class="device-subtitle">
+                  <span id="hdr-instance">DirectInput Instance: fbbe0390-d67f-11f0-8002-444553540000</span>
+                  <span>·</span>
+                  <span id="hdr-product">Product: 0201231d-0000-0000-0000-504944564944</span>
+                </div>
+              </div>
+
+              <div class="profile-chip" id="hdr-profile-chip">
+                <span>Reference:</span>
+                <strong id="hdr-profile-name" style="color: var(--accent);">VKB Gladiator NXT EVO (Left)</strong>
+              </div>
+            </div>
+
+            <!-- 5-Step Workflow Navigation -->
+            <nav class="nav-tabs" role="tablist" aria-label="Diagnostic sections">
+              <button class="nav-tab is-active" type="button" role="tab" aria-selected="true" data-tab="overview">
+                <span class="step-num">1</span>
+                <span>Overview &amp; Physical Map</span>
+              </button>
+              <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="buttons">
+                <span class="step-num">2</span>
+                <span>Button Matrix</span>
+                <span class="tab-pill" id="tab-pill-buttons">128</span>
+              </button>
+              <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="tour">
+                <span class="step-num">3</span>
+                <span>Guided Input Check</span>
+                <span class="tab-pill" id="tab-pill-tour">46%</span>
+              </button>
+              <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="technical">
+                <span class="step-num">4</span>
+                <span>Technical Details</span>
+              </button>
+              <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="report">
+                <span class="step-num">5</span>
+                <span>Diagnostic Report</span>
+              </button>
+            </nav>
+          </div>
+
+          <!-- Scrollable Tab Panels -->
+          <div class="view-viewport">
+            <!-- TAB 1: OVERVIEW & PHYSICAL LAYOUT -->
+            <section class="view-panel is-active" id="panel-overview" role="tabpanel">
+              <!-- KPI Summary Row -->
+              <div class="kpi-grid">
+                <div class="kpi-card">
+                  <div class="kpi-label">Reported Axes</div>
+                  <div class="kpi-value" id="kpi-axes">6 / 6</div>
+                  <div class="kpi-note">Continuous analog channels active</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">API Button Slots</div>
+                  <div class="kpi-value" id="kpi-buttons">128</div>
+                  <div class="kpi-note">DirectInput report slots ≠ physical switches</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">POV / Hats</div>
+                  <div class="kpi-value" id="kpi-pov">1 / 1</div>
+                  <div class="kpi-note">8-way discrete hat switch reported</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">Verified Controls</div>
+                  <div class="kpi-value" id="kpi-verified" style="color: var(--live);">14</div>
+                  <div class="kpi-note">Observed in current session</div>
+                </div>
+              </div>
+
+              <!-- Honest Telemetry Disclaimer -->
+              <div class="info-callout" id="overview-disclaimer">
+                <div class="info-icon">i</div>
+                <div>
+                  <strong>API Slots vs. Physical Controls:</strong> Windows DirectInput exposes <strong>128 logical button slots</strong> for this device class, even though the physical grip and base have fewer switches. Reference layout callouts are matched conservatively via VID/PID + model name; unverified slots remain testable in the <em>Button Matrix</em> and <em>Guided Input Check</em>.
+                </div>
+              </div>
+
+              <!-- Interactive Physical Layout + Live Axes/Hats -->
+              <div class="overview-split">
+                <!-- Left Card: Hardware Layout Diagram -->
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <div class="card-title">Physical Layout Reference</div>
+                      <div class="card-sub" id="layout-match-subtitle">Matched via VID 0x231D / PID 0x0201 · Hover or press controls to highlight</div>
+                    </div>
+                    <span class="tag tag-partial" id="layout-completeness-badge">Partial Profile</span>
+                  </div>
+
+                  <div class="hardware-stage" id="hardware-stage-container">
+                    <div class="hardware-svg-wrap" id="vkb-diagram-wrap">
+                      <!-- Clean schematic vector silhouette of VKB Gladiator EVO Left with interactive callouts -->
+                      <svg viewBox="0 0 380 340" role="img" aria-label="VKB Gladiator EVO physical control diagram">
+                        <!-- Base Plate -->
+                        <rect x="75" y="215" width="230" height="98" rx="16" fill="#0f172a" stroke="#2c3952" stroke-width="1.5" />
+                        <rect x="87" y="225" width="206" height="78" rx="10" fill="#111827" stroke="#1e293b" stroke-width="1" />
+                        <!-- Grip Silhouette -->
+                        <path d="M168,225 L162,155 C154,125 142,95 148,64 C153,42 174,30 196,34 C216,38 228,58 222,86 L212,155 L208,225 Z" fill="#151e30" stroke="#3b4661" stroke-width="1.5" />
+                        <!-- Head Cluster -->
+                        <ellipse cx="185" cy="74" rx="34" ry="28" fill="#182236" stroke="#475569" stroke-width="1.2" />
+
+                        <!-- Callout Lines -->
+                        <line x1="152" y1="68" x2="72" y2="52" stroke="#334155" stroke-dasharray="2 2" />
+                        <line x1="185" y1="54" x2="185" y2="20" stroke="#334155" stroke-dasharray="2 2" />
+                        <line x1="215" y1="72" x2="305" y2="52" stroke="#334155" stroke-dasharray="2 2" />
+                        <line x1="156" y1="112" x2="72" y2="112" stroke="#334155" stroke-dasharray="2 2" />
+                        <line x1="214" y1="122" x2="305" y2="122" stroke="#334155" stroke-dasharray="2 2" />
+                        <line x1="154" y1="168" x2="72" y2="168" stroke="#334155" stroke-dasharray="2 2" />
+
+                        <!-- Interactive Grip & Base Nodes -->
+                        <g class="hw-node is-verified" data-control="A1 Hat / POV 1">
+                          <rect class="node-bg" x="28" y="38" width="84" height="24" rx="5" />
+                          <text x="70" y="50">A1 HAT (POV1)</text>
+                        </g>
+                        <g class="hw-node is-verified" data-control="A2 / Red Button">
+                          <rect class="node-bg" x="143" y="8" width="84" height="22" rx="5" />
+                          <text x="185" y="19">B2 · TOP BTN</text>
+                        </g>
+                        <g class="hw-node" data-control="A3 Mini-Stick">
+                          <rect class="node-bg" x="268" y="38" width="84" height="24" rx="5" />
+                          <text x="310" y="50">A3 MINISTRY</text>
+                        </g>
+                        <g class="hw-node is-verified" data-control="Trigger Stage 1/2">
+                          <rect class="node-bg" x="28" y="100" width="84" height="24" rx="5" />
+                          <text x="70" y="112">TRIG B1 / B2</text>
+                        </g>
+                        <g class="hw-node" data-control="C1 Side Hat">
+                          <rect class="node-bg" x="268" y="110" width="84" height="24" rx="5" />
+                          <text x="310" y="122">C1 THUMB HAT</text>
+                        </g>
+                        <g class="hw-node" data-control="Pinky / D1">
+                          <rect class="node-bg" x="28" y="156" width="84" height="24" rx="5" />
+                          <text x="70" y="168">D1 PINKY</text>
+                        </g>
+
+                        <!-- Base Controls -->
+                        <g class="hw-node is-verified" data-control="Base Throttle (Z)">
+                          <rect class="node-bg" x="98" y="242" width="54" height="46" rx="6" />
+                          <text x="125" y="261">THROT</text>
+                          <text x="125" y="273" style="fill: var(--accent); font-size: 8px;">AXIS Z</text>
+                        </g>
+                        <g class="hw-node" data-control="Encoder En1 / En2">
+                          <rect class="node-bg" x="163" y="242" width="54" height="46" rx="6" />
+                          <text x="190" y="261">ENC 1/2</text>
+                          <text x="190" y="273" style="fill: var(--muted); font-size: 8px;">B22-27</text>
+                        </g>
+                        <g class="hw-node" data-control="Base F1-F3 Keys">
+                          <rect class="node-bg" x="228" y="242" width="54" height="46" rx="6" />
+                          <text x="255" y="261">F1–F3</text>
+                          <text x="255" y="273" style="fill: var(--muted); font-size: 8px;">B28-30</text>
+                        </g>
+                      </svg>
+                    </div>
+
+                    <!-- Generic Fallback View (shown when Xbox/Generic device is selected) -->
+                    <div id="generic-diagram-fallback" style="display: none; padding: 28px 18px; text-align: center;">
+                      <div style="font-size: 13px; font-weight: 700; color: #e2e8f0; margin-bottom: 6px;">
+                        No Verified Physical Silhouette for This Device
+                      </div>
+                      <p style="margin: 0 auto 14px; max-width: 320px; color: var(--muted); font-size: 11px; line-height: 1.5;">
+                        Standard gamepad SDL mapping is available as a non-binding reference, but DirectInput slot order is not guaranteed. Use the live channels on the right or run the Guided Input Check.
+                      </p>
+                      <button class="btn btn-primary" type="button" onclick="switchTab('tour')">Start Guided Verification</button>
+                    </div>
+
+                    <div class="attribution-bar">
+                      <span>Profile source: <strong>Joystick Gobloon</strong> (CC / public catalog)</span>
+                      <span id="hw-hover-readout" style="color: var(--accent); font-family: Consolas, monospace;">Hover a control callout</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Right Card: Live Axes & POV Hats -->
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <div class="card-title">Live Axes &amp; POV Hats</div>
+                      <div class="card-sub">Raw DirectInput values (0–65535) and normalized deflection</div>
+                    </div>
+                    <span class="tag tag-verified">● 60 Hz Poll</span>
+                  </div>
+
+                  <div class="gimbal-and-axes">
+                    <div class="radar" aria-label="Stick X and Y gimbal position">
+                      <svg viewBox="0 0 118 118" role="img" aria-label="Stick gimbal position">
+                        <circle class="radar-ring" cx="59" cy="59" r="52" />
+                        <circle class="radar-ring inner" cx="59" cy="59" r="27" />
+                        <line class="radar-cross" x1="7" y1="59" x2="111" y2="59" />
+                        <line class="radar-cross" x1="59" y1="7" x2="59" y2="111" />
+                        <circle id="gimbal-dot" class="radar-dot" cx="59" cy="59" r="4.5" />
+                      </svg>
+                      <span class="radar-label x">X</span>
+                      <span class="radar-label y">Y</span>
+                    </div>
+
+                    <div class="axis-list" id="live-axis-list">
+                      <!-- Populated dynamically -->
+                    </div>
+                  </div>
+
+                  <div class="pov-grid" id="live-pov-grid">
+                    <!-- Populated dynamically -->
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- TAB 2: BUTTON MATRIX (128 SLOTS) -->
+            <section class="view-panel" id="panel-buttons" role="tabpanel">
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <div class="card-title">DirectInput Button Slots (1–128)</div>
+                    <div class="card-sub">Live state of every logical slot reported in the DirectInput joystick state array</div>
+                  </div>
+                  <div class="toolbar">
+                    <div class="filter-pills">
+                      <button class="pill-btn is-active" type="button" data-btn-filter="all">All (128)</button>
+                      <button class="pill-btn" type="button" data-btn-filter="active">Pressed / Observed</button>
+                      <button class="pill-btn" type="button" data-btn-filter="mapped">Catalog Labeled</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="info-callout" style="margin-bottom: 14px;">
+                  <div class="info-icon">!</div>
+                  <div>
+                    <strong>Why are there 128 slots?</strong> VKB controllers expose a 128-button HID report descriptor so shift-layers and virtual buttons can be configured in VKBDevCfg. Most physical grips use slots 1–32; slots 33–128 are valid API channels that remain unpressed unless virtual layers are active.
+                  </div>
+                </div>
+
+                <div class="button-matrix" id="button-matrix">
+                  <!-- 128 slots generated via JS -->
+                </div>
+              </div>
+            </section>
+
+            <!-- TAB 3: GUIDED INPUT TOUR -->
+            <section class="view-panel" id="panel-tour" role="tabpanel">
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <div class="card-title">Guided Hardware Verification Tour</div>
+                    <div class="card-sub">Exercise each physical control through its full range to confirm Windows receives clean input</div>
+                  </div>
+                  <div style="display: flex; gap: 8px;">
+                    <button id="btn-reset-tour" class="btn" type="button">Reset Session Progress</button>
+                  </div>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; font-size: 11px; color: #cbd5e1;">
+                  <span>Overall Verification Progress</span>
+                  <strong id="tour-summary-text" style="font-family: Consolas, monospace; color: var(--live);">11 of 24 observed controls verified (46%)</strong>
+                </div>
+                <div class="tour-progress-bar">
+                  <div class="tour-progress-fill" id="tour-progress-fill"></div>
+                </div>
+              </div>
+
+              <div class="tour-grid">
+                <div class="card">
+                  <div class="card-header">
+                    <div class="card-title">1. Analog Axes (Full Range)</div>
+                    <span class="tag tag-verified">4 / 6 Done</span>
+                  </div>
+                  <div class="check-list">
+                    <div class="check-row is-verified"><span>X Axis (Roll) · Min &amp; Max reached</span><span class="check-status done">✓ VERIFIED</span></div>
+                    <div class="check-row is-verified"><span>Y Axis (Pitch) · Min &amp; Max reached</span><span class="check-status done">✓ VERIFIED</span></div>
+                    <div class="check-row is-verified"><span>RotationZ (Twist) · Full deflection</span><span class="check-status done">✓ VERIFIED</span></div>
+                    <div class="check-row is-verified"><span>Z Axis (Base Throttle) · 0%–100%</span><span class="check-status done">✓ VERIFIED</span></div>
+                    <div class="check-row"><span>RotationX (Mini-Stick X) · Move full range</span><span class="check-status pending">WAITING</span></div>
+                    <div class="check-row"><span>RotationY (Mini-Stick Y) · Move full range</span><span class="check-status pending">WAITING</span></div>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <div class="card-header">
+                    <div class="card-title">2. POV Hats &amp; Selectors</div>
+                    <span class="tag tag-partial">1 / 1 Partial</span>
+                  </div>
+                  <div class="check-list">
+                    <div class="check-row is-verified"><span>POV 1 · Up (0°) &amp; Right (90°)</span><span class="check-status done">✓ SEEN</span></div>
+                    <div class="check-row"><span>POV 1 · Down (180°) &amp; Left (270°)</span><span class="check-status pending">2 DIRECTIONS LEFT</span></div>
+                    <div class="check-row"><span>POV 1 · Return to Center (-1)</span><span class="check-status done">✓ CENTERED</span></div>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <div class="card-header">
+                    <div class="card-title">3. Observed Switches</div>
+                    <span class="tag">6 Pressed</span>
+                  </div>
+                  <div class="check-list">
+                    <div class="check-row is-verified"><span>Slot 1 (Primary Trigger Stage 1)</span><span class="check-status done">✓ PRESS/REL</span></div>
+                    <div class="check-row is-verified"><span>Slot 2 (Primary Trigger Stage 2)</span><span class="check-status done">✓ PRESS/REL</span></div>
+                    <div class="check-row is-verified"><span>Slot 3 (Top Red Button B2)</span><span class="check-status done">✓ PRESS/REL</span></div>
+                    <div class="check-row is-verified"><span>Slot 4 (Pinky Lever D1)</span><span class="check-status done">✓ PRESS/REL</span></div>
+                    <div class="check-row"><span>Remaining catalog/grip switches</span><span class="check-status pending">PRESS ANY TO LOG</span></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- TAB 4: TECHNICAL DETAILS -->
+            <section class="view-panel" id="panel-technical" role="tabpanel">
+              <div class="warn-callout info-callout">
+                <div class="info-icon">!</div>
+                <div>
+                  <strong>6 Collection Warnings Logged:</strong> DirectInput reported 6 secondary device properties (such as calibrated deadzone/saturation ranges on virtual axes) that returned <code>DIERR_UNSUPPORTED</code>. Live state polling is unaffected.
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <div class="card-title">HID &amp; DirectInput Capabilities</div>
+                  <span class="card-sub">Raw Windows device identity and driver descriptors</span>
+                </div>
+                <table class="tech-table">
+                  <thead>
+                    <tr>
+                      <th>Property</th>
+                      <th>Reported Value</th>
+                      <th>Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><td>Instance GUID</td><td>fbbe0390-d67f-11f0-8002-444553540000</td><td>Session-specific Windows DirectInput instance</td></tr>
+                    <tr><td>Product GUID</td><td>0201231d-0000-0000-0000-504944564944</td><td>VID 0x231D (VKB-Sim) · PID 0x0201</td></tr>
+                    <tr><td>Device Type</td><td>DI8DEVTYPE_JOYSTICK (0x14)</td><td>Subtype: DI8DEVTYPEJOYSTICK_LIMITED</td></tr>
+                    <tr><td>HID Usage Page / Usage</td><td>0x0001 (Generic Desktop) / 0x0004 (Joystick)</td><td>Standard USB HID Joystick</td></tr>
+                    <tr><td>Force Feedback</td><td>Not Supported (0 actuators)</td><td>Non-FFB gimbal device</td></tr>
+                    <tr><td>SDL_GameControllerDB</td><td>No matching standard gamepad GUID</td><td>Expected for dedicated flight sticks</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <div class="card-title">Enumerated DirectInput Objects</div>
+                  <span class="card-sub">Exact object offsets and HID usages reported by SharpDX</span>
+                </div>
+                <table class="tech-table">
+                  <thead>
+                    <tr>
+                      <th>Object Name</th>
+                      <th>Type / Instance</th>
+                      <th>Offset</th>
+                      <th>Physical Range</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><td>X Axis</td><td>Axis (0)</td><td>0x00</td><td>0 .. 65535 (Center 32767)</td></tr>
+                    <tr><td>Y Axis</td><td>Axis (1)</td><td>0x04</td><td>0 .. 65535 (Center 32767)</td></tr>
+                    <tr><td>Z Axis</td><td>Axis (2)</td><td>0x08</td><td>0 .. 65535 (Throttle Slider)</td></tr>
+                    <tr><td>Z Rotation</td><td>Axis (5)</td><td>0x14</td><td>0 .. 65535 (Center 32767)</td></tr>
+                    <tr><td>X Rotation</td><td>Axis (3)</td><td>0x0C</td><td>0 .. 65535 (Center 32767)</td></tr>
+                    <tr><td>Y Rotation</td><td>Axis (4)</td><td>0x10</td><td>0 .. 65535 (Center 32767)</td></tr>
+                    <tr><td>Hat Switch 1</td><td>POV (0)</td><td>0x20</td><td>-1 (Centered), 0..35900 hundredths deg</td></tr>
+                    <tr><td>Buttons 1..128</td><td>PushButton (0..127)</td><td>0x30..0xAF</td><td>0x00 (Up) / 0x80 (Down)</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- TAB 5: DIAGNOSTIC REPORT -->
+            <section class="view-panel" id="panel-report" role="tabpanel">
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <div class="card-title">Local Diagnostic ZIP Bundle — Review Before Save</div>
+                    <div class="card-sub">Everything included in the export archive. No telemetry is uploaded; file is saved locally via Windows Save dialog.</div>
+                  </div>
+                  <button id="btn-save-report" class="btn btn-primary" type="button">💾 Save Diagnostic ZIP...</button>
+                </div>
+
+                <div class="kpi-grid" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 14px;">
+                  <div class="kpi-card">
+                    <div class="kpi-label">Archive Contents</div>
+                    <div class="kpi-value" style="font-size: 15px;">4 Local Files</div>
+                    <div class="kpi-note">device-snapshot.json, tour-log.json, warnings.txt, summary.md</div>
+                  </div>
+                  <div class="kpi-card">
+                    <div class="kpi-label">Observed Inputs</div>
+                    <div class="kpi-value" style="font-size: 15px; color: var(--live);">11 Verified Controls</div>
+                    <div class="kpi-note">Unexercised slots explicitly marked unverified</div>
+                  </div>
+                  <div class="kpi-card">
+                    <div class="kpi-label">Privacy Guarantee</div>
+                    <div class="kpi-value" style="font-size: 15px;">100% Offline</div>
+                    <div class="kpi-note">Local disk write only; zero network requests</div>
+                  </div>
+                </div>
+
+                <div class="code-preview" id="report-json-preview">{
+  "schemaVersion": "2.0",
+  "generatedAtUtc": "2026-11-30T07:40:00Z",
+  "tool": "Kontrol Device Inspector (Read-Only)",
+  "selectedDevice": {
+    "productName": "VKBsim Gladiator EVO L",
+    "vendorId": "0x231D",
+    "productId": "0x0201",
+    "directInput": {
+      "reportedAxisCount": 6,
+      "reportedButtonSlotCount": 128,
+      "reportedPovCount": 1
+    },
+    "referenceCatalogMatch": {
+      "source": "Joystick Gobloon Public Catalog",
+      "matchedProfile": "VKB Gladiator NXT EVO (Left)",
+      "confidence": "Partial — 12 physical controls mapped; remaining API slots unverified"
+    },
+    "guidedVerification": {
+      "verifiedAxes": ["X", "Y", "Z", "RotationZ"],
+      "unverifiedAxes": ["RotationX", "RotationY"],
+      "verifiedButtonSlots": [1, 2, 3, 4],
+      "collectionWarningsCount": 6
+    }
+  }
+}</div>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+
+      <!-- Bottom Status Bar -->
+      <footer class="statusbar">
+        <div class="statusbar-left">
+          <span id="status-main">Scan complete · 3 DirectInput devices ready · Polling at 60 Hz</span>
+          <button class="warn-link" type="button" onclick="switchTab('technical')">6 collection warnings (view details)</button>
+        </div>
+        <div class="statusbar-right">
+          <span>Catalog: Local Cache</span>
+          <span>·</span>
+          <span>DPI-Aware WPF UI</span>
+        </div>
+      </footer>
+    </div>
+
+    <script>
+      const devices = {
+        "vkb-l": {
+          name: "VKBsim Gladiator EVO L",
+          confidence: "Profile: Partial / Unverified Slots",
+          confidenceClass: "tag-partial",
+          instance: "DirectInput Instance: fbbe0390-d67f-11f0-8002-444553540000",
+          product: "Product: 0201231d-0000-0000-0000-504944564944",
+          profileName: "VKB Gladiator NXT EVO (Left)",
+          axesCount: "6 / 6",
+          buttonSlots: 128,
+          povCount: "1 / 1",
+          verifiedCount: "14",
+          hasDiagram: true,
+          axes: [
+            { id: "x", name: "X Axis", sub: "Grip Roll", raw: 32767, pct: 0, signed: true },
+            { id: "y", name: "Y Axis", sub: "Grip Pitch", raw: 32767, pct: 0, signed: true },
+            { id: "rz", name: "RotationZ", sub: "Grip Twist", raw: 32767, pct: 0, signed: true },
+            { id: "z", name: "Z Axis", sub: "Base Throttle", raw: 41942, pct: 64, signed: false },
+            { id: "rx", name: "RotationX", sub: "Mini-Stick X", raw: 32767, pct: 0, signed: true },
+            { id: "ry", name: "RotationY", sub: "Mini-Stick Y", raw: 32767, pct: 0, signed: true },
+          ],
+          povs: [
+            { name: "POV 1", state: "Centered (-1)", active: false },
+            { name: "POV 2", state: "Not Reported", active: false },
+            { name: "POV 3", state: "Not Reported", active: false },
+            { name: "POV 4", state: "Not Reported", active: false },
+          ],
+          mappedLabels: { 1: "TRG1", 2: "TRG2", 3: "B2", 4: "PINKY", 5: "A3-P", 6: "C1-U", 7: "C1-R", 8: "C1-D", 9: "C1-L", 22: "EN1+", 23: "EN1-", 28: "F1", 29: "F2", 30: "F3" },
+          seenSlots: [1, 2, 3, 4, 6]
+        },
+        "vkb-r": {
+          name: "VKBsim Gladiator EVO R",
+          confidence: "Profile: Verified Match",
+          confidenceClass: "tag-verified",
+          instance: "DirectInput Instance: fbcd45d0-d67f-11f0-8003-444553540000",
+          product: "Product: 0200231d-0000-0000-0000-504944564944",
+          profileName: "VKB Gladiator NXT EVO (Right)",
+          axesCount: "6 / 6",
+          buttonSlots: 128,
+          povCount: "1 / 1",
+          verifiedCount: "18",
+          hasDiagram: true,
+          axes: [
+            { id: "x", name: "X Axis", sub: "Grip Roll", raw: 32767, pct: 0, signed: true },
+            { id: "y", name: "Y Axis", sub: "Grip Pitch", raw: 32767, pct: 0, signed: true },
+            { id: "rz", name: "RotationZ", sub: "Grip Twist", raw: 32767, pct: 0, signed: true },
+            { id: "z", name: "Z Axis", sub: "Base Throttle", raw: 31456, pct: 48, signed: false },
+            { id: "rx", name: "RotationX", sub: "Mini-Stick X", raw: 32767, pct: 0, signed: true },
+            { id: "ry", name: "RotationY", sub: "Mini-Stick Y", raw: 32767, pct: 0, signed: true },
+          ],
+          povs: [
+            { name: "POV 1", state: "Centered (-1)", active: false },
+            { name: "POV 2", state: "Not Reported", active: false },
+            { name: "POV 3", state: "Not Reported", active: false },
+            { name: "POV 4", state: "Not Reported", active: false },
+          ],
+          mappedLabels: { 1: "TRG1", 2: "TRG2", 3: "B2", 4: "PINKY", 5: "A3-P", 28: "F1", 29: "F2", 30: "F3" },
+          seenSlots: [1, 2, 3]
+        },
+        "xbox": {
+          name: "Controller (Xbox Wireless)",
+          confidence: "Generic Layout + SDL Reference",
+          confidenceClass: "tag-generic",
+          instance: "DirectInput Instance: 9a120410-e11a-11f0-8001-444553540000",
+          product: "Product: 0b13045e-0000-0000-0000-504944564944",
+          profileName: "Generic Gamepad (SDL Reference Only)",
+          axesCount: "5 / 5",
+          buttonSlots: 16,
+          povCount: "1 / 1",
+          verifiedCount: "6",
+          hasDiagram: false,
+          axes: [
+            { id: "x", name: "X Axis", sub: "Left Stick X", raw: 32767, pct: 0, signed: true },
+            { id: "y", name: "Y Axis", sub: "Left Stick Y", raw: 32767, pct: 0, signed: true },
+            { id: "rx", name: "RotationX", sub: "Right Stick X", raw: 32767, pct: 0, signed: true },
+            { id: "ry", name: "RotationY", sub: "Right Stick Y", raw: 32767, pct: 0, signed: true },
+            { id: "z", name: "Z Axis", sub: "Combined Triggers", raw: 32767, pct: 0, signed: true },
+          ],
+          povs: [
+            { name: "D-Pad (POV 1)", state: "Centered (-1)", active: false },
+          ],
+          mappedLabels: { 1: "A*", 2: "B*", 3: "X*", 4: "Y*", 5: "LB*", 6: "RB*" },
+          seenSlots: [1, 2]
+        }
+      };
+
+      let currentDeviceKey = "vkb-l";
+      let buttonFilter = "all";
+      let simRunning = false;
+      let simTimer = null;
+      let phase = 0;
+
+      function switchTab(tabId) {
+        document.querySelectorAll(".nav-tab").forEach((t) => {
+          const active = t.dataset.tab === tabId;
+          t.classList.toggle("is-active", active);
+          t.setAttribute("aria-selected", String(active));
+        });
+        document.querySelectorAll(".view-panel").forEach((p) => {
+          p.classList.toggle("is-active", p.id === `panel-${tabId}`);
+        });
+      }
+
+      document.querySelectorAll(".nav-tab").forEach((tab) => {
+        tab.addEventListener("click", () => switchTab(tab.dataset.tab));
+      });
+
+      function renderDevice(key) {
+        currentDeviceKey = key;
+        const d = devices[key];
+
+        document.querySelectorAll(".device-item").forEach((item) => {
+          const active = item.dataset.device === key;
+          item.classList.toggle("is-active", active);
+          item.setAttribute("aria-selected", String(active));
+        });
+
+        document.getElementById("hdr-device-name").textContent = d.name;
+        const confTag = document.getElementById("hdr-confidence-tag");
+        confTag.textContent = d.confidence;
+        confTag.className = `tag ${d.confidenceClass}`;
+        document.getElementById("hdr-instance").textContent = d.instance;
+        document.getElementById("hdr-product").textContent = d.product;
+        document.getElementById("hdr-profile-name").textContent = d.profileName;
+
+        document.getElementById("kpi-axes").textContent = d.axesCount;
+        document.getElementById("kpi-buttons").textContent = String(d.buttonSlots);
+        document.getElementById("kpi-pov").textContent = d.povCount;
+        document.getElementById("kpi-verified").textContent = d.verifiedCount;
+        document.getElementById("tab-pill-buttons").textContent = String(d.buttonSlots);
+
+        document.getElementById("vkb-diagram-wrap").style.display = d.hasDiagram ? "block" : "none";
+        document.getElementById("generic-diagram-fallback").style.display = d.hasDiagram ? "none" : "block";
+
+        renderAxesAndPovs(d);
+        renderButtonMatrix(d);
+      }
+
+      function renderAxesAndPovs(d) {
+        const list = document.getElementById("live-axis-list");
+        list.innerHTML = d.axes.map((ax) => {
+          let fillStyle = "";
+          let valText = "";
+          if (ax.signed) {
+            const clamped = Math.max(-100, Math.min(100, ax.pct));
+            const left = clamped < 0 ? 50 + clamped / 2 : 50;
+            const width = Math.abs(clamped) / 2;
+            fillStyle = `--left: ${left}%; --signed-width: ${width}%;`;
+            valText = `${clamped >= 0 ? "+" : "−"}${String(Math.abs(Math.round(clamped))).padStart(2, "0")}%`;
+          } else {
+            const clamped = Math.max(0, Math.min(100, ax.pct));
+            fillStyle = `--value: ${clamped}%;`;
+            valText = `${String(Math.round(clamped)).padStart(2, "0")}%`;
+          }
+          return `
+            <div class="axis-row">
+              <div class="axis-name">${ax.name}<small>${ax.sub} · ${Math.round(ax.raw)}</small></div>
+              <div class="axis-track ${ax.signed ? "signed" : ""}">
+                <div class="axis-fill" style="${fillStyle}"></div>
+              </div>
+              <div class="axis-value">${valText}</div>
+            </div>
+          `;
+        }).join("");
+
+        const dot = document.getElementById("gimbal-dot");
+        const xPct = d.axes[0]?.pct ?? 0;
+        const yPct = d.axes[1]?.pct ?? 0;
+        dot.setAttribute("cx", String(59 + xPct * 0.44));
+        dot.setAttribute("cy", String(59 - yPct * 0.44));
+
+        const povGrid = document.getElementById("live-pov-grid");
+        povGrid.innerHTML = d.povs.map((p) => `
+          <div class="pov-cell ${p.active ? "is-active" : ""}">
+            <div class="pov-compass"><div class="pov-pip" style="${p.active ? "top: 22%; left: 50%;" : ""}"></div></div>
+            <div class="pov-meta">
+              <strong>${p.name}</strong>
+              <span>${p.state}</span>
+            </div>
+          </div>
+        `).join("");
+      }
+
+      function renderButtonMatrix(d, activeSlot = null) {
+        const matrix = document.getElementById("button-matrix");
+        const slots = [];
+        for (let i = 1; i <= d.buttonSlots; i++) {
+          const label = d.mappedLabels[i] || "";
+          const isSeen = d.seenSlots.includes(i);
+          const isPressed = activeSlot === i;
+
+          if (buttonFilter === "active" && !isSeen && !isPressed) continue;
+          if (buttonFilter === "mapped" && !label) continue;
+
+          slots.push(`
+            <div class="slot-tile ${label ? "is-mapped" : ""} ${isSeen ? "is-seen" : ""} ${isPressed ? "is-pressed" : ""}" title="DirectInput Slot ${i}${label ? " — Catalog Ref: " + label : ""}">
+              <span class="slot-num">${String(i).padStart(2, "0")}</span>
+              <span class="slot-tag">${label || "SLOT"}</span>
+            </div>
+          `);
+        }
+        matrix.innerHTML = slots.join("");
+      }
+
+      document.querySelectorAll(".device-item").forEach((btn) => {
+        btn.addEventListener("click", () => renderDevice(btn.dataset.device));
+      });
+
+      document.querySelectorAll("[data-btn-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-btn-filter]").forEach((b) => b.classList.remove("is-active"));
+          btn.classList.add("is-active");
+          buttonFilter = btn.dataset.btnFilter;
+          renderButtonMatrix(devices[currentDeviceKey]);
+        });
+      });
+
+      // Hardware diagram hover readout
+      document.querySelectorAll(".hw-node").forEach((node) => {
+        node.addEventListener("mouseenter", () => {
+          document.getElementById("hw-hover-readout").textContent = `Control: ${node.dataset.control}`;
+        });
+        node.addEventListener("mouseleave", () => {
+          document.getElementById("hw-hover-readout").textContent = "Hover a control callout";
+        });
+      });
+
+      // Simulated live input pulse for interactive presentation
+      document.getElementById("btn-sim-pulse").addEventListener("click", (e) => {
+        simRunning = !simRunning;
+        e.currentTarget.classList.toggle("is-unlocked", simRunning);
+        e.currentTarget.textContent = simRunning ? "⏹ Stop Simulation" : "⚡ Simulate Live Input";
+
+        if (simRunning) {
+          const nodes = Array.from(document.querySelectorAll(".hw-node"));
+          simTimer = setInterval(() => {
+            phase += 0.14;
+            const d = devices[currentDeviceKey];
+            d.axes[0].pct = Math.sin(phase) * 65;
+            d.axes[0].raw = 32767 + (d.axes[0].pct / 100) * 32767;
+            d.axes[1].pct = Math.cos(phase * 0.85) * 58;
+            d.axes[1].raw = 32767 - (d.axes[1].pct / 100) * 32767;
+            if (d.axes[2]) {
+              d.axes[2].pct = Math.sin(phase * 0.5) * 40;
+              d.axes[2].raw = 32767 + (d.axes[2].pct / 100) * 32767;
+            }
+            if (d.axes[3] && !d.axes[3].signed) {
+              d.axes[3].pct = 50 + Math.sin(phase * 0.35) * 45;
+              d.axes[3].raw = (d.axes[3].pct / 100) * 65535;
+            }
+            d.povs[0].active = Math.sin(phase) > 0.4;
+            d.povs[0].state = d.povs[0].active ? "Up (0°)" : "Centered (-1)";
+
+            const activeSlot = (Math.floor(phase * 2) % Math.min(12, d.buttonSlots)) + 1;
+            renderAxesAndPovs(d);
+            renderButtonMatrix(d, activeSlot);
+
+            nodes.forEach((n, idx) => n.classList.toggle("is-active", idx === (Math.floor(phase * 1.5) % nodes.length)));
+          }, 60);
+        } else {
+          clearInterval(simTimer);
+          document.querySelectorAll(".hw-node").forEach((n) => n.classList.remove("is-active"));
+        }
+      });
+
+      document.getElementById("btn-save-report").addEventListener("click", () => {
+        document.getElementById("status-main").textContent = "Ready to save local ZIP bundle (SaveFileDialog triggered in WPF)...";
+      });
+
+      document.getElementById("btn-update-catalog").addEventListener("click", () => {
+        document.getElementById("status-main").textContent = "Shared reference catalog verified up-to-date (offline cache intact).";
+      });
+
+      renderDevice("vkb-l");
+    </script>
+  </body>
+</html>

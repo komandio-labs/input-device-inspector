@@ -10,7 +10,7 @@ The Overview lists the buttons, axes, and POV/hat objects that Windows DirectInp
 
 The layout picture and input labels are reference data. Custom firmware, device modes, and user configuration can change how controls are routed. Markers light up with current input activity; the guided check records catalog-mapped inputs observed during that session. Neither the profile nor an idle DirectInput button slot proves the exact physical controls present on a unit. If no profile matches, the tool falls back to the live Windows inventory.
 
-The separate [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) remains a bundled reference for standard gamepad labels. It is not used to infer joystick physical layouts. Since SDL and DirectInput can enumerate controls in different orders, its labels are also shown as a reference only. Both reference catalogs ship with the app; it makes no internet connections at runtime. Their snapshots and licenses are documented in [the reference data notes](src/DeviceInspector/Assets/ReferenceData/README.md).
+The separate [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) remains a bundled reference for standard gamepad labels. It is not used to infer joystick physical layouts. Since SDL and DirectInput can enumerate controls in different orders, its labels are also shown as a reference only. Both reference catalogs ship with the app; it makes no internet connections at runtime. See [third-party notices](THIRD_PARTY_NOTICES.md) for licenses and credits, and the [reference-data guide](docs/ReferenceData.md) for image-rights notes and limitations.
 
 ## Create a profile for an unsupported device
 

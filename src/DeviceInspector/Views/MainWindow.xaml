@@ -194,19 +194,27 @@
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
-                                                <ItemsControl Grid.Column="1" x:Name="AxisMonitorList" VerticalAlignment="Center" Margin="12,0,0,0">
-                                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate>
-                                                            <Grid Margin="0,0,0,8">
-                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="106" /><ColumnDefinition Width="*" /><ColumnDefinition Width="45" /></Grid.ColumnDefinitions>
-                                                                <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontSize="11" FontWeight="SemiBold" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding Detail}" FontSize="9" FontFamily="{StaticResource KontrolInspectorCodeFont}" Foreground="{StaticResource InspectorMutedBrush}" TextTrimming="CharacterEllipsis" /></StackPanel>
-                                                                <local:AxisTrack Grid.Column="1" Height="7" VerticalAlignment="Center" Margin="0,0,7,0" Progress="{Binding PositionPercent}" IsSigned="{Binding IsSigned}" />
-                                                                <TextBlock Grid.Column="2" Text="{Binding PositionLabel}" FontSize="10" FontFamily="{StaticResource KontrolInspectorCodeFont}" Foreground="{StaticResource InspectorTextBrush}" TextAlignment="Right" HorizontalAlignment="Stretch" />
-                                                            </Grid>
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
+                                                <Grid Grid.Column="1" Margin="12,0,0,0">
+                                                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                                                    <Grid Grid.Row="0" Margin="0,0,0,4">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="106" /><ColumnDefinition Width="*" /><ColumnDefinition Width="40" /><ColumnDefinition Width="32" /></Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="3" Text="INVERT" FontSize="7" FontWeight="Bold" Foreground="{StaticResource InspectorMutedBrush}" TextAlignment="Center" VerticalAlignment="Center" ToolTip="Invert axis direction" />
+                                                    </Grid>
+                                                    <ItemsControl Grid.Row="1" x:Name="AxisMonitorList" VerticalAlignment="Center">
+                                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Grid Margin="0,0,0,5" MinHeight="30">
+                                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="106" /><ColumnDefinition Width="*" /><ColumnDefinition Width="40" /><ColumnDefinition Width="32" /></Grid.ColumnDefinitions>
+                                                                    <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontSize="11" FontWeight="SemiBold" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding Detail}" FontSize="9" FontFamily="{StaticResource KontrolInspectorCodeFont}" Foreground="{StaticResource InspectorMutedBrush}" TextTrimming="CharacterEllipsis" /></StackPanel>
+                                                                    <local:AxisTrack Grid.Column="1" Height="7" VerticalAlignment="Center" Margin="0,0,5,0" Progress="{Binding DisplayPositionPercent}" IsSigned="{Binding IsSigned}" />
+                                                                    <TextBlock Grid.Column="2" Text="{Binding PositionLabel}" FontSize="10" FontFamily="{StaticResource KontrolInspectorCodeFont}" Foreground="{StaticResource InspectorTextBrush}" TextAlignment="Right" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                                                                    <CheckBox Grid.Column="3" Width="16" Height="16" Padding="0" IsChecked="{Binding IsInverted, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="Invert this axis in the live display. Raw input values remain unchanged and the setting is included in the diagnostic report." />
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </Grid>
                                             </Grid>
                                             <ItemsControl Grid.Row="2" x:Name="PovMonitorList">
                                                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>

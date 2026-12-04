@@ -562,7 +562,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                     Dimension = obj.Dimension,
                     Exponent = obj.Exponent,
                     Aspect = obj.Aspect.ToString(),
-                    StateValueKey = GetStateValueKey(category, stateIndex, obj.Offset),
+                    StateValueKey = GetStateValueKey(category, stateIndex, obj.Offset, obj.UsagePage, obj.Usage, axisObjects),
                     MaximumForceFeedback = obj.MaximumForceFeedback,
                     ForceFeedbackResolution = obj.ForceFeedbackResolution,
                     Properties = properties,
@@ -760,12 +760,38 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             obj.Offset == target.Offset && obj.ObjectType == target.ObjectType && obj.ObjectId.InstanceNumber == target.ObjectId.InstanceNumber);
     }
 
-    private static string? GetStateValueKey(string category, int index, int offset)
+    private static string? GetStateValueKey(
+        string category,
+        int index,
+        int offset,
+        int usagePage,
+        int usage,
+        IReadOnlyList<DeviceObjectInstance> axisObjects)
     {
         if (index < 0) return null;
         if (category == "Button") return $"Buttons[{index}]";
         if (category == "POV") return $"PointOfViewControllers[{index}]";
         if (category != "Axis") return null;
+
+        // DirectInput object offsets can be device-specific. Generic Desktop HID usages
+        // identify the physical axis and keep live values aligned with the enumerated object.
+        if (usagePage == 0x01)
+        {
+            string? key = usage switch
+            {
+                0x30 => "X", 0x31 => "Y", 0x32 => "Z",
+                0x33 => "RotationX", 0x34 => "RotationY", 0x35 => "RotationZ",
+                _ => null
+            };
+            if (key is not null) return key;
+            if (usage == 0x36)
+            {
+                int sliderIndex = axisObjects.Take(index + 1)
+                    .Count(axis => axis.UsagePage == 0x01 && axis.Usage == 0x36);
+                if (sliderIndex is 1 or 2) return $"Slider{sliderIndex}";
+            }
+        }
+
         string[] standardAxisKeys = ["X", "Y", "Z", "RotationX", "RotationY", "RotationZ", "Slider1", "Slider2"];
         int standardSlot = offset / sizeof(int);
         return offset >= 0 && offset % sizeof(int) == 0 && standardSlot < standardAxisKeys.Length
@@ -2428,7 +2454,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             if (_lastSnapshot is not null) UpdateGuidedCoverage(_lastSnapshot);
             _capture.EndedUtc = DateTime.UtcNow;
-            _capture.AxisSummaries = BuildAxisSummaries(_selectedDevice, _capture.Snapshots);
+            _capture.AxisSummaries = BuildAxisSummaries(_selectedDevice, _capture.Snapshots, GetAxisInversionMap());
             LastCapture = _capture;
             UpdateTourProgress();
             _capture = null;
@@ -2544,7 +2570,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
     }
 
-    private static List<AxisObservation> BuildAxisSummaries(DeviceEntry? device, IEnumerable<InputSnapshot> snapshots)
+    private static List<AxisObservation> BuildAxisSummaries(
+        DeviceEntry? device,
+        IEnumerable<InputSnapshot> snapshots,
+        IReadOnlyDictionary<string, bool>? axisInversionMap = null)
     {
         var samples = snapshots.ToArray();
         if (device is null || samples.Length == 0) return [];
@@ -2584,6 +2613,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             {
                 ObjectName = axis?.Name ?? AxisName(key),
                 StateValueKey = key,
+                IsInverted = axisInversionMap?.GetValueOrDefault(key) ?? false,
                 UsagePage = axis?.UsagePage ?? 0,
                 Usage = axis?.Usage ?? 0,
                 ExpectedDirectInputRange = rangeText,
@@ -2605,6 +2635,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         return summaries;
     }
+
+    private Dictionary<string, bool> GetAxisInversionMap() =>
+        _axisMonitors.ToDictionary(axis => axis.Key, axis => axis.IsInverted, StringComparer.OrdinalIgnoreCase);
 
     private static (int? Minimum, int? Maximum) ParseInputRange(string? value)
     {
@@ -2659,7 +2692,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         var device = _selectedDevice!;
         var capture = _capture ?? LastCapture;
-        if (capture is not null) capture.AxisSummaries = BuildAxisSummaries(device, capture.Snapshots);
+        var axisInversionMap = GetAxisInversionMap();
+        if (capture is not null) capture.AxisSummaries = BuildAxisSummaries(device, capture.Snapshots, axisInversionMap);
         string? forceFeedbackState = null;
         string? forceFeedbackStateError = null;
         try { forceFeedbackState = _joystick?.GetForceFeedbackState().ToString(); }
@@ -2681,6 +2715,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             },
             Device = device,
             LatestState = _lastSnapshot,
+            AxisInversionSettings = _axisMonitors.Select(axis => new AxisInversionSetting
+            {
+                AxisName = axis.Name,
+                StateValueKey = axis.Key,
+                IsInverted = axis.IsInverted
+            }).ToList(),
             Capture = capture,
             DirectInputDevices = _directInputInventory,
             ForceFeedbackState = forceFeedbackState,
@@ -2698,6 +2738,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 "Parsed HID report capability summaries are included. Individual HID input report bytes and the raw HID report descriptor bytes are not captured.",
                 "Button and axis indices reflect the order exposed by the DirectInput object enumeration in this report.",
                 "Axis observations include the DirectInput configured minimum/maximum when available, or Windows.Gaming.Input normalized scale, plus baseline position, sampled minimum/maximum, and range coverage. Centered/bipolar and one-sided/rest classifications are candidates inferred from the starting position and observed sweep; they are inconclusive when the user did not begin at neutral/rest or did not sweep far enough.",
+                "Axis inversion settings change only the live visual direction. Raw input values and captured snapshots remain unchanged; the selected inversion state is recorded per axis.",
                 "The guided tour asks users to center sticks or leave triggers at rest before recording. Range behavior is inferred from that baseline and the observed travel; it is not a hardware-declared semantic.",
                 device.Provider == "DirectInput"
                     ? "The live sample uses DirectInput's standard joystick state format. Extra/custom DirectInput objects are fully inventoried, but may not have a dedicated value in this standard state structure."
@@ -2726,7 +2767,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             ? "timestamp_utc,device_timestamp,sequence,offset,category,object_name,value\r\n"
             : "timestamp_utc,device_timestamp,sequence,offset,category,object_name,value\r\n" + string.Join("\r\n", report.Capture.BufferedEvents.Select(e => $"{Csv(e.TimestampUtc.ToString("O"))},{e.DeviceTimestamp},{e.Sequence},{e.Offset},{Csv(e.ObjectCategory)},{Csv(e.ObjectName)},{e.Value}"));
         WriteEntry(zip, "directinput-buffered-events.csv", bufferedEvents);
-        WriteEntry(zip, "README.txt", $"Input Device Inspector diagnostic archive\r\n\r\nCoverage: {report.Capture?.CoverageSummary ?? "No guided coverage checklist was recorded."}\r\nCoverage confirmed: {(report.Capture?.CoverageComplete == true ? "yes" : "no")}\r\n\r\nStart with diagnostic-report.json for Windows/runtime data, all attached DirectInput device classes, device and object properties, capabilities, force-feedback support, HID metadata, and the per-control guided coverage checklist with evidence and mappings. input-events.csv lists button, axis, and POV changes during the guided check. directinput-buffered-events.csv contains DirectInput's buffered object offset/value events, which can preserve brief presses and extra-object changes between state samples. input-snapshots.jsonl contains periodic DirectInput joystick-state samples. Axis summaries include configured range, baseline position, observed minimum/maximum, observed span midpoint, and observed range coverage.\r\n\r\nKeyboard and pointer devices are inventoried only; their input is not captured. Review this archive before sharing. Device instance-specific suffixes are redacted. The archive is created locally and is never uploaded by this tool. Raw HID descriptor bytes and individual HID input reports are not included.\r\n");
+        WriteEntry(zip, "README.txt", $"Input Device Inspector diagnostic archive\r\n\r\nCoverage: {report.Capture?.CoverageSummary ?? "No guided coverage checklist was recorded."}\r\nCoverage confirmed: {(report.Capture?.CoverageComplete == true ? "yes" : "no")}\r\n\r\nStart with diagnostic-report.json for Windows/runtime data, all attached DirectInput device classes, device and object properties, capabilities, force-feedback support, HID metadata, per-axis inversion settings, and the per-control guided coverage checklist with evidence and mappings. input-events.csv lists button, axis, and POV changes during the guided check. directinput-buffered-events.csv contains DirectInput's buffered object offset/value events, which can preserve brief presses and extra-object changes between state samples. input-snapshots.jsonl contains periodic DirectInput joystick-state samples. Axis summaries include configured range, inversion setting, baseline position, observed minimum/maximum, observed span midpoint, and observed range coverage.\r\n\r\nKeyboard and pointer devices are inventoried only; their input is not captured. Review this archive before sharing. Device instance-specific suffixes are redacted. The archive is created locally and is never uploaded by this tool. Raw HID descriptor bytes and individual HID input reports are not included.\r\n");
     }
 
     private static readonly JsonSerializerOptions ReportJsonOptions = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -2818,15 +2859,30 @@ public sealed class AxisMonitorViewModel(string key, string name, string semanti
     private string _detail = "";
     private string _positionLabel = "—";
     private bool _hasValue;
+    private bool _isInverted;
 
     public string Key { get; } = key;
     public string Name { get; } = name;
     public bool IsSigned { get; } = isSigned;
     public double PositionPercent => _positionPercent;
     public double PositionPercentFor(int value) => Math.Clamp((value - (double)minimum) * 100d / Math.Max(1, (double)maximum - minimum), 0, 100);
-    public double SignedDeflection => (_positionPercent * 2) - 100;
+    public double DisplayPositionPercent => _isInverted ? 100d - _positionPercent : _positionPercent;
+    public double SignedDeflection => (DisplayPositionPercent * 2) - 100;
     public string Detail => _detail;
     public string PositionLabel => _positionLabel;
+    public bool IsInverted
+    {
+        get => _isInverted;
+        set
+        {
+            if (_isInverted == value) return;
+            _isInverted = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsInverted)));
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(DisplayPositionPercent)));
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(SignedDeflection)));
+            UpdatePositionLabel();
+        }
+    }
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
     public void Update(int value)
@@ -2836,13 +2892,19 @@ public sealed class AxisMonitorViewModel(string key, string name, string semanti
         _rawValue = value;
         _positionPercent = PositionPercentFor(value);
         _detail = $"{semanticLabel} · {_rawValue}";
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(PositionPercent)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(DisplayPositionPercent)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(SignedDeflection)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Detail)));
+        UpdatePositionLabel();
+    }
+
+    private void UpdatePositionLabel()
+    {
         double roundedDeflection = Math.Round(SignedDeflection);
         _positionLabel = IsSigned
             ? roundedDeflection == 0 ? "0%" : $"{(roundedDeflection > 0 ? "+" : "−")}{Math.Abs(roundedDeflection):00}%"
-            : $"{_positionPercent:00}%";
-        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(PositionPercent)));
-        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(SignedDeflection)));
-        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Detail)));
+            : $"{DisplayPositionPercent:00}%";
         PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(PositionLabel)));
     }
 }
@@ -3226,6 +3288,7 @@ public sealed class AxisObservation
 {
     public string ObjectName { get; init; } = "";
     public string StateValueKey { get; init; } = "";
+    public bool IsInverted { get; init; }
     public int UsagePage { get; init; }
     public int Usage { get; init; }
     public string? ExpectedDirectInputRange { get; init; }
@@ -3252,9 +3315,17 @@ public sealed class DeviceDiagnosticReport
     public ToolInfo? Tool { get; init; }
     public DeviceEntry? Device { get; init; }
     public InputSnapshot? LatestState { get; init; }
+    public List<AxisInversionSetting> AxisInversionSettings { get; init; } = [];
     public CaptureSession? Capture { get; init; }
     public List<DirectInputDeviceInventory> DirectInputDevices { get; init; } = [];
     public string? ForceFeedbackState { get; init; }
     public string? ForceFeedbackStateError { get; init; }
     public string[] Notes { get; init; } = [];
+}
+
+public sealed class AxisInversionSetting
+{
+    public string AxisName { get; init; } = "";
+    public string StateValueKey { get; init; } = "";
+    public bool IsInverted { get; init; }
 }

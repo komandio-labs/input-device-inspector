@@ -21,7 +21,10 @@
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0" Background="#090C13" BorderBrush="{StaticResource InspectorBorderSoftBrush}" BorderThickness="0,0,0,1">
-            <ui:TitleBar x:Name="TitleBar" Title="" Icon="{ui:ImageIcon 'pack://application:,,,/Assets/Branding/applicationIcon.ico'}" ShowHelp="False" CloseWindowByDoubleClickOnIcon="True">
+            <ui:TitleBar x:Name="TitleBar" Height="36" Title="" ShowHelp="False" CloseWindowByDoubleClickOnIcon="True">
+                <ui:TitleBar.Icon>
+                    <ui:ImageIcon Source="pack://application:,,,/Assets/Branding/applicationIcon.ico" Width="16" Height="16" />
+                </ui:TitleBar.Icon>
                 <ui:TitleBar.Header>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="-5,0,0,0">
                         <TextBlock Text="KONTROL - INPUT DEVICE INSPECTOR" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -30,7 +33,7 @@
                 </ui:TitleBar.Header>
                 <ui:TitleBar.TrailingContent>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <Border Background="#102A27" BorderBrush="#5534D399" BorderThickness="1" CornerRadius="12" Padding="10,6">
+                    <Border Background="#102A27" BorderBrush="#5534D399" BorderThickness="1" CornerRadius="12" Padding="8,0" Height="28" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal"><Ellipse x:Name="DeviceDetectionIndicator" Width="7" Height="7" Fill="{StaticResource InspectorLiveBrush}" Margin="0,0,7,0" VerticalAlignment="Center" /><TextBlock x:Name="DeviceDetectionStatusText" Text="PLUG &amp; PLAY · AUTO DETECT" FontSize="11" FontWeight="Bold" Foreground="#A7F3D0" /></StackPanel>
                     </Border>
                     </StackPanel>

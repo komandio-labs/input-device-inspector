@@ -14,30 +14,30 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel>
-            <TextBlock Text="BUILD A DEVICE PROFILE" FontSize="16" FontWeight="Bold" />
-            <TextBlock x:Name="DeviceIdentityText" Text="Detected device" FontSize="10" Foreground="#94A3B8" Margin="0,5,0,0" TextWrapping="Wrap" />
+            <TextBlock Text="BUILD A DEVICE PROFILE" FontSize="18" FontWeight="Bold" />
+            <TextBlock x:Name="DeviceIdentityText" Text="Detected device" FontSize="12" Foreground="#94A3B8" Margin="0,5,0,0" TextWrapping="Wrap" />
         </StackPanel>
         <Grid Grid.Row="1" Margin="0,18,0,12">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <StackPanel Margin="0,0,8,0">
-                <TextBlock Text="PROFILE NAME" FontSize="9" FontWeight="Bold" Foreground="#94A3B8" />
+                <TextBlock Text="PROFILE NAME" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" />
                 <TextBox x:Name="ProfileNameBox" Margin="0,5,0,0" Padding="8" />
             </StackPanel>
             <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                <TextBlock Text="BRAND (OPTIONAL)" FontSize="9" FontWeight="Bold" Foreground="#94A3B8" />
+                <TextBlock Text="BRAND (OPTIONAL)" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" />
                 <TextBox x:Name="BrandBox" Margin="0,5,0,0" Padding="8" />
             </StackPanel>
         </Grid>
         <Border Grid.Row="2" Background="#192D2D4F" BorderBrush="#555E5CE6" BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,0,10">
-            <TextBlock Text="These inputs were observed during the guided check. Give each a useful physical name and choose its type. The profile is saved only on this computer; you can export a support package after saving." FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" />
+            <TextBlock Text="These inputs were observed during the guided check. Give each a useful physical name and choose its type. The profile is saved only on this computer; you can export a support package after saving." FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap" />
         </Border>
         <Grid Grid.Row="3">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
             <Grid Margin="4,0,4,7">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="135" /><ColumnDefinition Width="210" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                <TextBlock Text="TYPE" FontSize="8" FontWeight="Bold" Foreground="#64748B" />
-                <TextBlock Grid.Column="1" Text="PHYSICAL CONTROL NAME" FontSize="8" FontWeight="Bold" Foreground="#64748B" />
-                <TextBlock Grid.Column="2" Text="DETECTED INPUT" FontSize="8" FontWeight="Bold" Foreground="#64748B" />
+                <TextBlock Text="TYPE" FontSize="10" FontWeight="Bold" Foreground="#64748B" />
+                <TextBlock Grid.Column="1" Text="PHYSICAL CONTROL NAME" FontSize="10" FontWeight="Bold" Foreground="#64748B" />
+                <TextBlock Grid.Column="2" Text="DETECTED INPUT" FontSize="10" FontWeight="Bold" Foreground="#64748B" />
             </Grid>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <ItemsControl x:Name="ControlList">
@@ -48,7 +48,7 @@
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="135" /><ColumnDefinition Width="210" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <ComboBox ItemsSource="{Binding DataContext.ControlKinds, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" SelectedItem="{Binding Kind, UpdateSourceTrigger=PropertyChanged}" />
                                     <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="5,0" Padding="6" />
-                                    <TextBlock Grid.Column="2" Text="{Binding Input}" VerticalAlignment="Center" FontFamily="Consolas" FontSize="9" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" ToolTip="{Binding Input}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Input}" VerticalAlignment="Center" FontFamily="Consolas" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" ToolTip="{Binding Input}" />
                                 </Grid>
                             </Border>
                         </DataTemplate>
@@ -58,7 +58,7 @@
         </Grid>
         <Grid Grid.Row="4" Margin="0,14,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-            <TextBlock x:Name="ObservedCountText" VerticalAlignment="Center" FontSize="9" Foreground="#94A3B8" />
+            <TextBlock x:Name="ObservedCountText" VerticalAlignment="Center" FontSize="11" Foreground="#94A3B8" />
             <ui:Button Grid.Column="1" Content="Cancel" Click="Cancel_Click" Margin="0,0,8,0" />
             <ui:Button Grid.Column="2" Content="Save local profile" Click="Save_Click" />
         </Grid>

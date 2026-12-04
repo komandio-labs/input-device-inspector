@@ -12,5 +12,6 @@ Initial public release.
 - Offline bundled reference data for supported joystick layouts and gamepad labels; the application makes no internet connections at runtime.
 - Live button, axis, axis-pair, and POV monitoring, with a guided verification and discovery tour.
 - Local custom profiles with recorded button, axis, and hat mappings, plus support-package export for review and sharing.
-- Plug-and-play device detection, singleton application behavior, and a Kontrol-styled interface.
+- Plug-and-play device detection, singleton application behavior, and a Kontrol-styled interface with larger text and a shortcut to local profiles.
+- Disconnect handling that clears lost DirectInput selections and removes disconnected devices from the list; device scans keep an existing live session active unless Windows reports a removal.
 - Windows x64 release packaging through GitHub Actions when a version tag on `main` is pushed.

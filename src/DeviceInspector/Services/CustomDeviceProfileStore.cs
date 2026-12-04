@@ -24,6 +24,13 @@ internal static class CustomDeviceProfileStore
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
+    public static string PrepareProfileDirectory()
+    {
+        MigrateLegacyProfiles();
+        Directory.CreateDirectory(ProfileDirectory);
+        return ProfileDirectory;
+    }
+
     public static async Task<CustomDeviceProfile?> FindAsync(DeviceEntry device)
     {
         if (device.MatchedCustomProfile is { } cachedProfile && Matches(cachedProfile, device)) return cachedProfile;

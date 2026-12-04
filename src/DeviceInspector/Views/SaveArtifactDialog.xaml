@@ -14,37 +14,37 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel>
-            <TextBlock x:Name="DialogHeading" Text="SAVE REPORT" FontSize="15" FontWeight="Bold" />
-            <TextBlock x:Name="DialogDescription" Text="This file is saved locally and is not uploaded." FontSize="10" Foreground="#94A3B8" Margin="0,6,0,0" TextWrapping="Wrap" />
+            <TextBlock x:Name="DialogHeading" Text="SAVE REPORT" FontSize="17" FontWeight="Bold" />
+            <TextBlock x:Name="DialogDescription" Text="This file is saved locally and is not uploaded." FontSize="12" Foreground="#94A3B8" Margin="0,6,0,0" TextWrapping="Wrap" />
         </StackPanel>
         <Border Grid.Row="1" Background="#CC111827" BorderBrush="#263149" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,14,0,12">
             <StackPanel>
-                <TextBlock Text="FILE NAME" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" />
+                <TextBlock Text="FILE NAME" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" />
                 <TextBox x:Name="FileNameBox" Margin="0,4,0,10" Padding="7" />
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <StackPanel>
-                        <TextBlock Text="SAVE IN FOLDER" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" />
+                        <TextBlock Text="SAVE IN FOLDER" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" />
                         <TextBox x:Name="FolderPathBox" Margin="0,4,8,0" Padding="7" />
                     </StackPanel>
                     <ui:Button Grid.Column="1" Content="Documents" Click="Documents_Click" VerticalAlignment="Bottom" Margin="0,0,7,0" />
                     <ui:Button Grid.Column="2" Content="Desktop" Click="Desktop_Click" VerticalAlignment="Bottom" />
                 </Grid>
-                <CheckBox x:Name="ReplaceExistingCheckBox" Content="Replace the existing file" Visibility="Collapsed" Margin="0,9,0,0" FontSize="9" />
+                <CheckBox x:Name="ReplaceExistingCheckBox" Content="Replace the existing file" Visibility="Collapsed" Margin="0,9,0,0" FontSize="11" />
             </StackPanel>
         </Border>
         <Border Grid.Row="2" Background="#080B12" BorderBrush="#263149" BorderThickness="1" CornerRadius="8" Padding="12">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Text="REVIEW BEFORE SAVING" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8" />
+                <TextBlock DockPanel.Dock="Top" Text="REVIEW BEFORE SAVING" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8" />
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <TextBlock x:Name="ReviewSummaryText" Text="No additional summary." TextWrapping="Wrap" FontSize="10" Foreground="#CBD5E1" />
+                    <TextBlock x:Name="ReviewSummaryText" Text="No additional summary." TextWrapping="Wrap" FontSize="12" Foreground="#CBD5E1" />
                 </ScrollViewer>
             </DockPanel>
         </Border>
-        <TextBlock x:Name="StatusText" Grid.Row="3" Foreground="#FCA5A5" FontSize="9" TextWrapping="Wrap" Margin="0,9,0,0" Visibility="Collapsed" />
+        <TextBlock x:Name="StatusText" Grid.Row="3" Foreground="#FCA5A5" FontSize="11" TextWrapping="Wrap" Margin="0,9,0,0" Visibility="Collapsed" />
         <Grid Grid.Row="4" Margin="0,14,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-            <TextBlock x:Name="ExtensionHintText" VerticalAlignment="Center" FontSize="9" Foreground="#94A3B8" />
+            <TextBlock x:Name="ExtensionHintText" VerticalAlignment="Center" FontSize="11" Foreground="#94A3B8" />
             <ui:Button Grid.Column="1" Content="Cancel" Click="Cancel_Click" Margin="0,0,8,0" />
             <ui:Button x:Name="SaveButton" Grid.Column="2" Content="Save locally" Click="Save_Click" />
         </Grid>

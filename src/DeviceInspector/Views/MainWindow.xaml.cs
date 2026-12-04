@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.IO.Compression;
 using System.Collections;
+using System.Diagnostics;
 using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -108,6 +109,21 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         await RefreshDevicesAsync();
     }
 
+    private void OpenProfilesFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string profileDirectory = CustomDeviceProfileStore.PrepareProfileDirectory();
+            var startInfo = new ProcessStartInfo("explorer.exe") { UseShellExecute = true };
+            startInfo.ArgumentList.Add(profileDirectory);
+            Process.Start(startInfo);
+        }
+        catch (Exception ex)
+        {
+            AppDialog.Show(this, $"The local profiles folder could not be opened.\n\n{ex.GetType().Name}: {ex.Message}", "Could not open profiles folder", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void RegisterDeviceChangeNotifications()
     {
         if (_windowSource is not null) return;
@@ -142,6 +158,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (message == WmDeviceChange && (wParam.ToInt32() is DbtDeviceArrival or DbtDeviceRemoveComplete or DbtDeviceNodesChanged))
         {
+            // Stop DirectInput reads as soon as Windows reports a removal. The debounced
+            // rescan will reopen the session if the selected controller is still present.
+            if (wParam.ToInt32() is DbtDeviceRemoveComplete or DbtDeviceNodesChanged)
+                _pollTimer.Stop();
             DeviceDetectionStatusText.Text = "PLUG & PLAY · DEVICE CHANGE DETECTED";
             _deviceChangeDebounceTimer.Stop();
             _deviceChangeDebounceTimer.Start();
@@ -195,8 +215,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         bool isInitialScan = !_hasCompletedDeviceScan;
         _deviceChangeDebounceTimer.Stop();
         int selectionVersion = Volatile.Read(ref _selectionVersion);
-        DateTime scanIndicatorStartedUtc = DateTime.UtcNow;
-        _pollTimer.Stop();
         BeginBackgroundActivity("Starting device scan…");
         DeviceDetectionStatusText.Text = "PLUG & PLAY · SCANNING DEVICES";
         DeviceCountText.Text = "Scanning…";
@@ -259,8 +277,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         finally
         {
-            TimeSpan indicatorRemainder = TimeSpan.FromMilliseconds(1200) - (DateTime.UtcNow - scanIndicatorStartedUtc);
-            if (indicatorRemainder > TimeSpan.Zero) await Task.Delay(indicatorRemainder);
             EndBackgroundActivity();
             DeviceDetectionStatusText.Text = _deviceNotificationsAvailable
                 ? "PLUG & PLAY · AUTO DETECT"
@@ -309,6 +325,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (!ReferenceEquals(_selectedDevice, device)) return;
         _pollTimer.Stop();
         DeviceList.SelectedIndex = -1;
+        _devices.Remove(device);
         await ClearDeviceViewAsync();
         FooterStatusText.Text = $"{device.DisplayName} disconnected. Select a connected controller to continue.";
         _deviceChangeDebounceTimer.Stop();
@@ -2201,14 +2218,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         catch (Exception ex)
         {
             if (!ReferenceEquals(selected, _selectedDevice)) return;
-            selected.EnumerationErrors = selected.EnumerationErrors.Append($"Live input polling failed: {ex.GetType().Name}: {ex.Message}").ToList();
-            _pollTimer.Stop();
             if (IsDirectInputDeviceLost(ex))
             {
+                // DirectInput reports a device removal as INPUTLOST. This is an expected
+                // unplug path, so clear it silently instead of presenting it as a poll error.
                 deviceWasLost = true;
             }
             else
             {
+                selected.EnumerationErrors = selected.EnumerationErrors.Append($"Live input polling failed: {ex.GetType().Name}: {ex.Message}").ToList();
+                _pollTimer.Stop();
                 FooterStatusText.Text = $"Input polling error: {ex.GetType().Name}: {ex.Message}. Reselect the controller after it reconnects.";
                 StopCapture();
             }

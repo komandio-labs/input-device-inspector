@@ -10,12 +10,12 @@
         <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="34" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <Border Width="24" Height="24" CornerRadius="12" Background="#302D2A67" VerticalAlignment="Top">
-                <TextBlock x:Name="DialogGlyph" Text="i" FontSize="14" FontWeight="Bold" Foreground="#A5B4FC" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock x:Name="DialogGlyph" Text="i" FontSize="16" FontWeight="Bold" Foreground="#A5B4FC" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
-            <TextBlock x:Name="DialogTitleText" Grid.Column="1" Text="Notice" FontSize="14" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Top" />
+            <TextBlock x:Name="DialogTitleText" Grid.Column="1" Text="Notice" FontSize="16" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Top" />
         </Grid>
         <ScrollViewer Grid.Row="1" Margin="34,12,0,14" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <TextBlock x:Name="DialogMessageText" Text="Message" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" />
+            <TextBlock x:Name="DialogMessageText" Text="Message" FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap" />
         </ScrollViewer>
         <StackPanel x:Name="DialogButtonsPanel" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" />
     </Grid>

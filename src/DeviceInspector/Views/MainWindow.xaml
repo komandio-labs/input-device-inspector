@@ -76,7 +76,7 @@
                     <Border Grid.Row="3" Background="#0D111B" BorderBrush="{StaticResource InspectorBorderSoftBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,12,0,0">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal"><TextBlock Text="REFERENCE CATALOG" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" /><TextBlock Text="  ·  BUNDLED OFFLINE" FontSize="10" Foreground="{StaticResource InspectorLiveBrush}" /></StackPanel>
-                            <TextBlock Text="Joystick Gobloon layouts for physical HOTAS models; SDL mapping reference for standard gamepads. Device IDs stay local." FontSize="11" Foreground="{StaticResource InspectorMutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                            <TextBlock Text="Joystick Gobloon model references; only profiles with mapped controls are recognized. SDL provides standard gamepad labels. Device IDs stay local." FontSize="11" Foreground="{StaticResource InspectorMutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0" />
                         </StackPanel>
                     </Border>
                 </Grid>

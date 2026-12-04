@@ -9,7 +9,7 @@ Initial public release.
 ### Included
 
 - Standalone Windows WPF diagnostics for DirectInput and Windows.Gaming.Input controllers, with local HID and Plug and Play inventory.
-- Offline bundled reference data for supported joystick layouts and gamepad labels; the application makes no internet connections at runtime.
+- Offline bundled Joystick Gobloon model references and SDL gamepad labels; 4 Gobloon records contain mapped controls in this snapshot, and the application makes no internet connections at runtime.
 - Live button, axis, axis-pair, and POV monitoring, with a guided verification and discovery tour.
 - Local custom profiles with recorded button, axis, and hat mappings, plus support-package export for review and sharing.
 - Plug-and-play device detection, singleton application behavior, and a Kontrol-styled interface with larger text and a shortcut to local profiles.

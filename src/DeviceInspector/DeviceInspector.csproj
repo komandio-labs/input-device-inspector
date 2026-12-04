@@ -1,12 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <Version>1.0.0</Version>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
     <AssemblyName>DeviceInspector</AssemblyName>
     <RootNamespace>Kontrol.DeviceInspector</RootNamespace>
+    <Product>Input Device Inspector</Product>
+    <AssemblyTitle>Input Device Inspector</AssemblyTitle>
+    <ApplicationIcon>Assets\Branding\applicationIcon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WPF-UI" Version="4.3.0" />
@@ -14,6 +18,9 @@
     <PackageReference Include="System.Management" Version="11.0.0" />
   </ItemGroup>
   <ItemGroup>
+    <ApplicationDefinition Include="Views\App.xaml" />
+    <Page Remove="Views\App.xaml" />
+    <Resource Include="Assets\Branding\applicationIcon.ico" />
     <Resource Include="Assets\Fonts\*.otf" />
     <Content Include="Assets\DeviceCatalog\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\ReferenceData\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -37,7 +37,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Kontrol Device Inspector could not enforce single-instance behavior.\n\n{ex.Message}",
+            AppDialog.Show(null, $"Input Device Inspector could not enforce single-instance behavior.\n\n{ex.Message}",
                 "Startup failed", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
             return;

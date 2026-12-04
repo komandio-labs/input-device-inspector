@@ -1,0 +1,37 @@
+<ui:FluentWindow x:Class="Kontrol.DeviceInspector.ProfileInventoryWindow"
+                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                  Title="Start an unknown-device profile" Width="640" Height="590"
+                  MinWidth="560" MinHeight="520" ResizeMode="CanResize"
+                  WindowStartupLocation="CenterOwner">
+    <Grid Background="#090C13" Margin="24">
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="START A GUIDED DEVICE TOUR" FontSize="15" FontWeight="Bold" TextWrapping="Wrap" />
+            <TextBlock x:Name="DeviceNameText" Text="Detected device" FontSize="10" Foreground="#94A3B8" Margin="0,6,0,0" TextWrapping="Wrap" />
+            <TextBlock Text="Start the tour and operate each physical control once. The app will discover distinct input mappings as they respond. You can optionally provide counts if you already know them." FontSize="10" Foreground="#CBD5E1" Margin="0,12,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+        <Border Grid.Row="1" Background="#CC111827" BorderBrush="#263149" BorderThickness="1" CornerRadius="8" Padding="13" Margin="0,18,0,14">
+            <StackPanel>
+                <CheckBox x:Name="CountsKnownCheckBox" Content="I know the approximate physical counts (optional)" Checked="CountsKnown_Changed" Unchecked="CountsKnown_Changed" FontSize="10" Margin="0,0,0,9" />
+                <StackPanel x:Name="CountsPanel" IsEnabled="False" Opacity="0.55">
+                    <Grid Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="110" /></Grid.ColumnDefinitions><TextBlock Text="Physical buttons" VerticalAlignment="Center" /><TextBox x:Name="ButtonsBox" Grid.Column="1" Text="0" Padding="7" /></Grid>
+                    <Grid Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="110" /></Grid.ColumnDefinitions><TextBlock Text="Axes, triggers, knobs, or sliders" VerticalAlignment="Center" /><TextBox x:Name="AxesBox" Grid.Column="1" Text="0" Padding="7" /></Grid>
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="110" /></Grid.ColumnDefinitions><TextBlock Text="Hat switches" VerticalAlignment="Center" /><TextBox x:Name="HatsBox" Grid.Column="1" Text="0" Padding="7" /></Grid>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+        <StackPanel Grid.Row="2">
+            <TextBlock Text="Leave counts unchecked to discover unique button, axis, and POV inputs during the tour. The app will ask you to confirm when you believe every control has been exercised." FontSize="9" Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap" />
+            <Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="200" /></Grid.ColumnDefinitions><TextBlock Text="Hat positions to verify (if known)" VerticalAlignment="Center" /><ComboBox x:Name="HatPositionsComboBox" Grid.Column="1" SelectedIndex="2"><ComboBoxItem Content="4 directions" Tag="4" /><ComboBoxItem Content="8 directions" Tag="8" /><ComboBoxItem Content="I’m not sure" Tag="0" /></ComboBox></Grid>
+            <TextBlock Text="Operate one control at a time. Press and release buttons, sweep each analog axis from neutral/rest through its range and back, and cycle POV hats through all directions. The tour can be paused and resumed." FontSize="9" Foreground="#94A3B8" Margin="0,11,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+        <Grid Grid.Row="3" Margin="0,18,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,12,0"><TextBlock Text="PROFILE NAME" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" /><TextBox x:Name="ProfileNameBox" Margin="0,4,0,0" Padding="7" /></StackPanel>
+            <ui:Button Grid.Column="1" Content="Cancel" Click="Cancel_Click" Margin="0,0,8,0" VerticalAlignment="Bottom" />
+            <ui:Button Grid.Column="2" Content="Start guided tour" Click="Start_Click" VerticalAlignment="Bottom" />
+        </Grid>
+    </Grid>
+</ui:FluentWindow>

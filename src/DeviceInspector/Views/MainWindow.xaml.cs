@@ -10,10 +10,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Microsoft.Win32;
 using SharpDX.DirectInput;
 using Windows.Gaming.Input;
 
@@ -22,13 +22,27 @@ namespace Kontrol.DeviceInspector;
 public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 {
     private const int DirectInputBufferSize = 512;
+    private const int WmDeviceChange = 0x0219;
+    private const int DbtDeviceNodesChanged = 0x0007;
+    private const int DbtDeviceArrival = 0x8000;
+    private const int DbtDeviceRemoveComplete = 0x8004;
+    private const int DeviceNotifyWindowHandle = 0;
+    private const int DeviceTypeDeviceInterface = 5;
+    private static readonly Guid HidDeviceInterfaceGuid = new("4D1E55B2-F16F-11CF-88CB-001111000030");
+    private static readonly Guid UsbDeviceInterfaceGuid = new("A5DCBF10-6530-11D2-901F-00C04FB951ED");
     private readonly ObservableCollection<DeviceEntry> _devices = [];
     private readonly ObservableCollection<ButtonIndicator> _buttonIndicators = [];
     private readonly ObservableCollection<AxisMonitorViewModel> _axisMonitors = [];
     private readonly ObservableCollection<PovMonitorViewModel> _povMonitors = [];
+    private readonly ObservableCollection<ProfileControlSummary> _profileControlSummaries = [];
+    private readonly ObservableCollection<GuidedCoverageItem> _guidedCoverageItems = [];
     private string? _povMonitorKind;
     private readonly ObservableCollection<string> _visibleEvents = [];
     private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private readonly DispatcherTimer _deviceChangeDebounceTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
+    private HwndSource? _windowSource;
+    private IntPtr _hidNotificationHandle;
+    private IntPtr _usbNotificationHandle;
     private readonly SemaphoreSlim _deviceIoGate = new(1, 1);
     private DirectInput? _directInput;
     private Joystick? _joystick;
@@ -39,7 +53,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private InputSnapshot? _lastSnapshot;
     private List<DirectInputDeviceInventory> _directInputInventory = [];
     private bool _isRefreshing;
+    private bool _rescanAfterCurrent;
+    private bool _deviceNotificationsAvailable;
     private bool _bufferReadErrorReported;
+    private bool _creatingCustomProfile;
+    private PhysicalInventory? _physicalInventory;
+    private int _coverageEventCursor;
     private int _activeBackgroundOperations;
     private int _activityHideVersion;
     private DateTime _backgroundActivityStartedUtc;
@@ -48,6 +67,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private Task<ControllerCatalogSnapshot>? _controllerCatalogTask;
     private DateTime _startupWorkDeferredUntilUtc;
     private JoystickLayoutProfile? _joystickLayoutProfile;
+    private CustomDeviceProfile? _activeCustomProfile;
     private readonly List<(JoystickLayoutControl Control, Border Marker)> _layoutMarkers = [];
     private readonly HashSet<string> _observedLayoutInputs = new(StringComparer.OrdinalIgnoreCase);
     private InputSnapshot? _deviceBaseline;
@@ -55,32 +75,125 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     public MainWindow()
     {
         InitializeComponent();
+        AppVersionText.Text = $"v{GetType().Assembly.GetName().Version?.ToString(3) ?? "1.0.0"}";
         _reportOutputPath = GetReportOutputPath(Environment.GetCommandLineArgs());
         DeviceList.ItemsSource = _devices;
         ButtonGrid.ItemsSource = _buttonIndicators;
         AxisMonitorList.ItemsSource = _axisMonitors;
         PovMonitorList.ItemsSource = _povMonitors;
+        CustomProfileControlsList.ItemsSource = _profileControlSummaries;
+        GuidedCoverageList.ItemsSource = _guidedCoverageItems;
         EventList.ItemsSource = _visibleEvents;
         _pollTimer.Tick += PollTimer_Tick;
+        _deviceChangeDebounceTimer.Tick += DeviceChangeDebounceTimer_Tick;
         Loaded += async (_, _) =>
         {
+            RegisterDeviceChangeNotifications();
             _startupWorkDeferredUntilUtc = DateTime.UtcNow.AddSeconds(2);
             await RefreshDevicesAsync();
         };
-        Closed += async (_, _) => await DisposeSelectedDeviceAsync();
+        Closed += async (_, _) =>
+        {
+            UnregisterDeviceChangeNotifications();
+            await DisposeSelectedDeviceAsync();
+        };
     }
 
-    private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshDevicesAsync();
+    private async void DeviceChangeDebounceTimer_Tick(object? sender, EventArgs e)
+    {
+        _deviceChangeDebounceTimer.Stop();
+        await RefreshDevicesAsync();
+    }
+
+    private void RegisterDeviceChangeNotifications()
+    {
+        if (_windowSource is not null) return;
+        var helper = new System.Windows.Interop.WindowInteropHelper(this);
+        _windowSource = HwndSource.FromHwnd(helper.Handle);
+        _windowSource?.AddHook(WindowMessageHook);
+        _hidNotificationHandle = RegisterDeviceInterfaceNotification(helper.Handle, HidDeviceInterfaceGuid);
+        _usbNotificationHandle = RegisterDeviceInterfaceNotification(helper.Handle, UsbDeviceInterfaceGuid);
+        _deviceNotificationsAvailable = _hidNotificationHandle != IntPtr.Zero || _usbNotificationHandle != IntPtr.Zero;
+        if (!_deviceNotificationsAvailable)
+        {
+            DeviceDetectionStatusText.Text = "PLUG & PLAY · NOTIFICATION UNAVAILABLE";
+            DeviceDetectionIndicator.Fill = FrozenBrush("#FFF59E0B");
+            FooterStatusText.Text = "Automatic device-change notifications are unavailable. Restart the app to rescan devices.";
+        }
+    }
+
+    private void UnregisterDeviceChangeNotifications()
+    {
+        if (_windowSource is not null)
+        {
+            _windowSource.RemoveHook(WindowMessageHook);
+            _windowSource = null;
+        }
+        if (_hidNotificationHandle != IntPtr.Zero) UnregisterDeviceNotification(_hidNotificationHandle);
+        if (_usbNotificationHandle != IntPtr.Zero) UnregisterDeviceNotification(_usbNotificationHandle);
+        _hidNotificationHandle = _usbNotificationHandle = IntPtr.Zero;
+        _deviceChangeDebounceTimer.Stop();
+    }
+
+    private IntPtr WindowMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == WmDeviceChange && (wParam.ToInt32() is DbtDeviceArrival or DbtDeviceRemoveComplete or DbtDeviceNodesChanged))
+        {
+            DeviceDetectionStatusText.Text = "PLUG & PLAY · DEVICE CHANGE DETECTED";
+            _deviceChangeDebounceTimer.Stop();
+            _deviceChangeDebounceTimer.Start();
+        }
+        return IntPtr.Zero;
+    }
+
+    private static IntPtr RegisterDeviceInterfaceNotification(IntPtr windowHandle, Guid interfaceClass)
+    {
+        var filter = new DeviceBroadcastDeviceInterface
+        {
+            Size = Marshal.SizeOf<DeviceBroadcastDeviceInterface>(),
+            DeviceType = DeviceTypeDeviceInterface,
+            ClassGuid = interfaceClass
+        };
+        IntPtr filterPointer = Marshal.AllocHGlobal(filter.Size);
+        try
+        {
+            Marshal.StructureToPtr(filter, filterPointer, false);
+            return RegisterDeviceNotification(windowHandle, filterPointer, DeviceNotifyWindowHandle);
+        }
+        finally { Marshal.FreeHGlobal(filterPointer); }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DeviceBroadcastDeviceInterface
+    {
+        public int Size;
+        public int DeviceType;
+        public int Reserved;
+        public Guid ClassGuid;
+        public char Name;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "RegisterDeviceNotificationW", SetLastError = true)]
+    private static extern IntPtr RegisterDeviceNotification(IntPtr recipient, IntPtr notificationFilter, int flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterDeviceNotification(IntPtr handle);
 
     private async Task RefreshDevicesAsync()
     {
-        if (_isRefreshing) return;
+        if (_isRefreshing)
+        {
+            _rescanAfterCurrent = true;
+            return;
+        }
         _isRefreshing = true;
+        _deviceChangeDebounceTimer.Stop();
         int selectionVersion = Volatile.Read(ref _selectionVersion);
         DateTime scanIndicatorStartedUtc = DateTime.UtcNow;
         _pollTimer.Stop();
         BeginBackgroundActivity("Starting device scan…");
-        RefreshButton.IsEnabled = false;
+        DeviceDetectionStatusText.Text = "PLUG & PLAY · SCANNING DEVICES";
         DeviceCountText.Text = "Scanning…";
         FooterStatusText.Text = "Reading attached controller information…";
         try
@@ -114,17 +227,24 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             DeviceCountText.Text = "Device scan failed";
             FooterStatusText.Text = $"Could not enumerate devices: {ex.Message}";
-            MessageBox.Show(this, $"Kontrol Device Inspector could not enumerate the attached controllers.\n\n{ex.Message}", "Device scan failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Show(this, $"Input Device Inspector could not enumerate the attached controllers.\n\n{ex.Message}", "Device scan failed", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
             TimeSpan indicatorRemainder = TimeSpan.FromMilliseconds(1200) - (DateTime.UtcNow - scanIndicatorStartedUtc);
             if (indicatorRemainder > TimeSpan.Zero) await Task.Delay(indicatorRemainder);
             EndBackgroundActivity();
-            RefreshButton.IsEnabled = true;
+            DeviceDetectionStatusText.Text = _deviceNotificationsAvailable
+                ? "PLUG & PLAY · AUTO DETECT"
+                : "PLUG & PLAY · NOTIFICATION UNAVAILABLE";
             _isRefreshing = false;
             if (ReferenceEquals(_sessionDevice, _selectedDevice))
                 StartPollingForSelectedDevice();
+            if (_rescanAfterCurrent)
+            {
+                _rescanAfterCurrent = false;
+                _deviceChangeDebounceTimer.Start();
+            }
         }
     }
 
@@ -618,7 +738,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (DeviceList.SelectedItem is not DeviceEntry entry) return;
         int selectionVersion = Interlocked.Increment(ref _selectionVersion);
+        _creatingCustomProfile = false;
         StopCapture();
+        _physicalInventory = null;
+        _guidedCoverageItems.Clear();
+        SaveProfileDraftButton.Visibility = Visibility.Collapsed;
         _pollTimer.Stop();
         _selectedDevice = entry;
         _bufferReadErrorReported = false;
@@ -628,6 +752,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _deviceBaseline = null;
         _observedLayoutInputs.Clear();
         _joystickLayoutProfile = null;
+        _activeCustomProfile = null;
         ResetProfileView("Opening the selected controller session…");
         try
         {
@@ -657,10 +782,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             DisplayDevice(entry);
             _deviceBaseline = _lastSnapshot;
             StartPollingForSelectedDevice();
-            if (entry.Provider == "Windows.Gaming.Input")
-                ResetProfileView("Windows reports generic control indices for this device; no model-specific layout is used.");
-            else
-                _ = LoadJoystickLayoutAsync(entry);
+            _ = LoadJoystickLayoutAsync(entry);
         }
         catch (Exception ex)
         {
@@ -670,8 +792,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             FooterStatusText.Text = $"Device is listed, but live polling failed: {ex.Message}";
             entry.EnumerationErrors = entry.EnumerationErrors.Append($"Live {entry.Provider} acquisition failed for {entry.Name}: {ex.GetType().Name}: {ex.Message}").ToList();
             DisplayDevice(entry);
-            if (entry.Provider == "DirectInput") _ = LoadJoystickLayoutAsync(entry);
-            else ResetProfileView("Windows could not open this controller for live input.");
+            _ = LoadJoystickLayoutAsync(entry);
         }
     }
 
@@ -742,24 +863,23 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         SelectedDeviceSubtitle.Text = entry.Provider == "Windows.Gaming.Input"
             ? $"Windows.Gaming.Input · VID {entry.HardwareVendorId} · PID {entry.HardwareProductId}"
             : $"DirectInput instance {entry.InstanceGuid} · product {entry.ProductGuid}";
-        AxisCountHeading.Text = entry.Provider == "DirectInput" ? "REPORTED AXES" : "WINDOWS AXES";
+        AxisCountHeading.Text = entry.Provider == "DirectInput" ? "DIRECTINPUT AXES" : "WINDOWS AXES";
         AxisCountText.Text = entry.Provider == "DirectInput" ? $"{entry.AxisCount}/{entry.AxisObjectCount}" : entry.ReportedAxisCount.ToString();
         AxisCountDescription.Text = entry.Provider == "DirectInput" ? "DirectInput capability / objects" : "Windows-reported axis channels";
-        ButtonCountHeading.Text = entry.Provider == "DirectInput" ? "BUTTON SLOTS" : "WINDOWS BUTTONS";
-        ButtonCountText.Text = entry.Provider == "DirectInput" ? $"{entry.RawCapabilityButtonCount}/{entry.ButtonObjectCount}" : entry.ReportedButtonCount.ToString();
-        ButtonCountDescription.Text = entry.Provider == "DirectInput" ? "API slots ≠ physical switches" : "Windows-reported button count";
+        ButtonCountHeading.Text = entry.Provider == "DirectInput" ? "PROFILE BUTTONS" : "WINDOWS BUTTONS";
+        ButtonCountText.Text = entry.Provider == "DirectInput" ? "Checking…" : entry.ReportedButtonCount.ToString();
+        ButtonCountDescription.Text = entry.Provider == "DirectInput" ? "Looking for a saved profile" : "Windows-reported button count";
         HatCountText.Text = entry.Provider == "DirectInput" ? $"{entry.PovCount}/{entry.HatObjectCount}" : entry.ReportedSwitchCount.ToString();
         HatCountDescription.Text = entry.Provider == "DirectInput" ? "DirectInput POV objects" : "Windows-reported switches";
-        HatCountHeading.Text = entry.Provider == "DirectInput" ? "POV / HATS" : "SWITCHES";
+        HatCountHeading.Text = entry.Provider == "DirectInput" ? "DIRECTINPUT POVs" : "WINDOWS SWITCHES";
         LiveAxisTitle.Text = entry.Provider == "DirectInput" ? "LIVE AXES & POV HATS" : "LIVE AXES & SWITCHES";
         LiveAxisSubtitle.Text = entry.Provider == "DirectInput" ? "Raw DirectInput values and normalized positions" : "Anonymous Windows-reported values and normalized positions";
-        StateCountText.Text = "Waiting";
         HeldCountText.Text = "Reading controller…";
         if (entry.Provider == "DirectInput")
         {
             _buttonIndicators.Clear();
             ButtonMatrixTitle.Text = "CHECKING MODEL PROFILE";
-            ButtonMatrixDescription.Text = "The matrix will show mapped controls when a bundled profile matches, or raw API slots when no mapping is available.";
+            ButtonMatrixDescription.Text = "The matrix will show profile-mapped buttons when a profile matches, or generic API slots when no profile is available.";
         }
         else ApplyRawButtonMatrix(entry);
         BuildLiveMonitorRows(entry);
@@ -796,8 +916,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         finally { _deviceIoGate.Release(); }
         SelectedDeviceName.Text = "No DirectInput controller found";
-        SelectedDeviceSubtitle.Text = "Connect a controller, then choose Refresh devices.";
-        AxisCountText.Text = ButtonCountText.Text = HatCountText.Text = StateCountText.Text = "—";
+        SelectedDeviceSubtitle.Text = "Connect a controller; it will appear automatically.";
+        AxisCountText.Text = ButtonCountText.Text = HatCountText.Text = "—";
         HeldCountText.Text = "No device selected";
         StartCaptureButton.IsEnabled = SaveReportButton.IsEnabled = false;
         _buttonIndicators.Clear();
@@ -865,27 +985,63 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         TimeSpan startupDelay = _startupWorkDeferredUntilUtc - DateTime.UtcNow;
         if (startupDelay > TimeSpan.Zero) await Task.Delay(startupDelay);
         if (!ReferenceEquals(_selectedDevice, entry)) return;
-        DeviceProfileStatusText.Text = "Loading bundled model reference…";
+        DeviceProfileStatusText.Text = "Checking bundled and local profiles…";
         try
         {
             var result = await Task.Run(() => JoystickLayoutCatalog.FindAsync(entry));
             if (!ReferenceEquals(_selectedDevice, entry)) return;
             _joystickLayoutProfile = result.Profile;
+            _activeCustomProfile = result.Profile?.CustomProfile;
+            GuidedTourTitle.Text = result.Profile is null
+                ? "BUILD A PROFILE FOR THIS DEVICE"
+                : result.Profile.IsCustom ? "CONTINUE YOUR PROFILE TOUR" : "OPTIONAL PROFILE VERIFICATION";
+            CaptureInstruction.Text = result.Profile is null
+                ? "No profile matches this device yet. Create a local profile to record its physical controls and mappings."
+                : result.Profile.IsCustom
+                    ? "Continue this local profile’s checklist to record or verify its controls. Save a diagnostic package only if you need to share it for support."
+                    : "Use this optional check to confirm that the matched profile’s listed inputs respond, or to collect evidence while troubleshooting. It does not change the joystick or profile; skip it if everything works normally.";
+            if (result.Profile is not null) BuildProfileCoveragePlan(result.Profile);
+            else
+            {
+                _guidedCoverageItems.Clear();
+                GuidedStepPrompt.Text = "No profile is available. Create a physical inventory to start a coverage tour.";
+                CoverageSummaryText.Text = "Raw API slots are not a physical control count. A complete unknown-device report needs your physical inventory.";
+                UpdateTourProgress();
+            }
             if (result.Profile is not null)
             {
                 ApplyModelControlCounts(result.Profile);
-                if (entry.Provider == "DirectInput" && !ApplyProfileButtonMatrix(result.Profile)) ApplyRawButtonMatrix(entry);
+                if (!ApplyProfileButtonMatrix(result.Profile)) ApplyRawButtonMatrix(entry);
             }
             else ApplyRawButtonMatrix(entry);
-            DeviceProfileStatusText.Text = result.Profile is null ? result.Status : $"{result.Profile.Brand} · model reference matched by hardware ID and reported name.";
-            DeviceProfileBadgeText.Text = result.Profile?.Name ?? "Live inventory";
+            DeviceProfileStatusText.Text = result.Profile is null
+                ? result.Status
+                : result.Profile.IsCustom
+                    ? "Your local profile · learned from a guided input check on this computer."
+                    : $"{result.Profile.Brand} · bundled model reference matched by hardware ID and reported name.";
+            DeviceProfileBadgeText.Text = result.Profile is null
+                ? "No profile"
+                : result.Profile.IsCustom ? $"Custom · {result.Profile.Name}" : result.Profile.Name;
+            bool canCreateOrContinue = result.Profile is null || result.Profile.IsCustom && result.Profile.CustomProfile?.CoverageComplete != true;
+            CreateProfileButton.Visibility = canCreateOrContinue ? Visibility.Visible : Visibility.Collapsed;
+            CreateProfileButton.Content = result.Profile is null ? "Create profile" : "Continue profile";
+            ExportProfileButton.Visibility = _activeCustomProfile is null ? Visibility.Collapsed : Visibility.Visible;
             LayoutCoverageText.Text = result.Profile is null ? "LIVE INPUT" : $"{result.Profile.MappedControlCount}/{result.Profile.Controls.Count} MAPPED";
             CatalogCreditText.Text = result.Profile is null
-                ? "Model pictures and labels are community reference data. Firmware changes may alter input routing."
-                : $"{result.Profile.Credit} · Joystick Gobloon community profile. Mapping is a reference until verified by your guided check.";
-            DeviceProfileFallback.Visibility = result.Profile?.ImagePath is null ? Visibility.Visible : Visibility.Collapsed;
+                ? "No matching profile is installed. Create a local profile by recording the controls, then export it for support. Nothing is uploaded."
+                : result.Profile.IsCustom
+                    ? "This profile was created and saved locally from observed inputs. Export a support package to share it for review."
+                    : $"{result.Profile.Credit} · Joystick Gobloon community profile. Mapping is a reference until verified by your guided check.";
+            DeviceProfileFallback.Visibility = result.Profile?.ImagePath is null && result.Profile?.IsCustom != true ? Visibility.Visible : Visibility.Collapsed;
             DeviceProfileViewport.Visibility = result.Profile?.ImagePath is null ? Visibility.Collapsed : Visibility.Visible;
-            DeviceProfileFallback.Text = result.Profile is null ? result.Status + " Live inventory and the guided input check remain available." : "This catalog profile has no usable reference image. Live inventory remains available.";
+            CustomProfileControlsViewport.Visibility = result.Profile?.IsCustom == true ? Visibility.Visible : Visibility.Collapsed;
+            _profileControlSummaries.Clear();
+            if (result.Profile?.IsCustom == true)
+                foreach (var control in result.Profile.Controls)
+                    _profileControlSummaries.Add(new ProfileControlSummary(control.Name, control.Kind, control.Inputs.FirstOrDefault()?.Value ?? ""));
+            DeviceProfileFallback.Text = result.Profile is null
+                ? "No built-in or local profile matches this device yet. Create one by recording each control in the guided check."
+                : "This profile has no reference image. Its recorded control list appears here.";
             if (result.Profile?.ImagePath is string imagePath)
             {
                 var bitmap = await Task.Run(() => LoadFrozenProfileImage(imagePath));
@@ -907,8 +1063,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                     _layoutMarkers.Add((control, marker));
                 }
             }
-            for (int index = 0; index < _buttonIndicators.Count; index++)
-                _buttonIndicators[index].SetCatalogLabel(CatalogLabelForButton(index + 1));
+            foreach (var indicator in _buttonIndicators)
+                indicator.SetCatalogLabel(CatalogLabelForButton(indicator.ButtonIndex));
             if (_lastSnapshot is not null) UpdateLiveState(_lastSnapshot);
         }
         catch (Exception ex)
@@ -917,7 +1073,233 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             _joystickLayoutProfile = null;
             ResetProfileView($"The model catalog could not be read ({ex.GetType().Name}). Live inventory remains available.");
             ApplyRawButtonMatrix(entry);
+            CreateProfileButton.Visibility = Visibility.Visible;
         }
+    }
+
+    private void CreateProfileButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedDevice is null || _lastSnapshot is null || (_joystick is null && _rawGameController is null)) return;
+        if (_capture is not null)
+        {
+            AppDialog.Show(this, "Stop the current guided check before starting a profile inventory. Its recording will remain available in the report.", "Stop the current check first", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (_activeCustomProfile is not null)
+        {
+            _creatingCustomProfile = true;
+            LastCapture = null;
+            SaveProfileDraftButton.Visibility = Visibility.Collapsed;
+            InspectorTabs.SelectedIndex = 2;
+            StartCaptureButton_Click(StartCaptureButton, new RoutedEventArgs());
+            CaptureInstruction.Text = "Continue the incomplete profile checklist. Existing input mappings stay in the profile while you record the remaining controls.";
+            return;
+        }
+        var inventoryWindow = new ProfileInventoryWindow(_selectedDevice) { Owner = this };
+        if (inventoryWindow.ShowDialog() != true) return;
+        _physicalInventory = new PhysicalInventory(inventoryWindow.CountsKnown, inventoryWindow.ButtonCount, inventoryWindow.AxisCount,
+            inventoryWindow.HatCount, inventoryWindow.HatPositionCount, inventoryWindow.ProfileName,
+            inventoryWindow.CountsKnown ? "user-declared" : "guided-discovery-pending");
+        BuildUnknownCoveragePlan(_physicalInventory);
+        _creatingCustomProfile = true;
+        LastCapture = null;
+        SaveProfileDraftButton.Visibility = Visibility.Collapsed;
+        InspectorTabs.SelectedIndex = 2;
+        StartCaptureButton_Click(StartCaptureButton, new RoutedEventArgs());
+        CaptureInstruction.Text = inventoryWindow.CountsKnown
+            ? "Follow the declared checklist. Press/release each button, sweep each axis from neutral/rest to both ends, and cycle every hat position."
+            : "Start with axes at neutral/rest. Operate one control at a time: press/release every button, sweep each axis through its full travel, and cycle every POV. Newly detected mappings appear below. Finish discovery after every control has been exercised.";
+    }
+
+    private void BuildUnknownCoveragePlan(PhysicalInventory inventory)
+    {
+        _guidedCoverageItems.Clear();
+        _observedLayoutInputs.Clear();
+        if (inventory.CountsKnown)
+        {
+            for (int index = 1; index <= inventory.Buttons; index++)
+                _guidedCoverageItems.Add(NewCoverageRow($"Button {index}", "button", "Press and release one physical button. The app will map its input index.", 0, true));
+            for (int index = 1; index <= inventory.Axes; index++)
+                _guidedCoverageItems.Add(NewCoverageRow($"Axis / knob {index}", "axis", "Move one analog control through both ends of its range and back.", 0, true));
+            for (int index = 1; index <= inventory.Hats; index++)
+                _guidedCoverageItems.Add(NewCoverageRow($"Hat {index}", "hat", inventory.HatPositions == 0
+                    ? "Cycle every direction, then use Finish this hat to confirm the tour."
+                    : $"Cycle through all {inventory.HatPositions} directions and return to center.", inventory.HatPositions, true));
+            CoverageSummaryText.Text = $"You declared {inventory.Buttons} buttons, {inventory.Axes} axes/knobs, and {inventory.Hats} hats. The checklist stays open until each is verified or marked absent.";
+        }
+        else
+        {
+            CoverageSummaryText.Text = "Counts are optional. Operate every physical control one at a time; new button, axis, and POV mappings will appear here. Exercise every discovered mapping, then confirm when you believe the device is fully covered.";
+        }
+        _coverageEventCursor = 0;
+        UpdateTourProgress();
+    }
+
+    private async Task CreateCustomProfileFromCaptureAsync()
+    {
+        var entry = _selectedDevice;
+        var capture = LastCapture;
+        if (entry is null || capture is null) return;
+        var controls = BuildProfileControlDrafts(capture);
+        if (controls.Count == 0 || !controls.Any(control => control.Inputs.Count > 0))
+        {
+            AppDialog.Show(this, "No button, axis, or hat input was observed yet. Resume the tour and operate at least one control before saving a profile.", "No inputs observed", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var editor = new ProfileCreationWindow(entry, controls, _physicalInventory?.ProfileName ?? _activeCustomProfile?.Name,
+            BuildCoverageSummary(), _activeCustomProfile?.Brand) { Owner = this };
+        if (editor.ShowDialog() != true) return;
+        string vendorId = entry.Provider == "DirectInput" ? entry.DirectInputVendorId : entry.HardwareVendorId;
+        string productId = entry.Provider == "DirectInput" ? entry.DirectInputProductId : entry.HardwareProductId;
+        var profile = new CustomDeviceProfile
+        {
+            Id = _activeCustomProfile?.Id ?? Guid.NewGuid().ToString("N"),
+            Name = editor.ProfileName,
+            Brand = string.IsNullOrWhiteSpace(editor.Brand) ? _activeCustomProfile?.Brand ?? "" : editor.Brand,
+            Provider = entry.Provider,
+            VendorId = vendorId,
+            ProductId = productId,
+            MatchedDeviceName = entry.Name,
+            ProductName = entry.ProductName,
+            PhysicalCountsKnown = _physicalInventory?.CountsKnown == true,
+            InventoryMethod = _physicalInventory?.InventoryMethod ?? _activeCustomProfile?.InventoryMethod ?? "unconfirmed",
+            CoverageComplete = IsCoverageComplete(),
+            ExpectedButtons = _physicalInventory?.Buttons ?? 0,
+            ExpectedAxes = _physicalInventory?.Axes ?? 0,
+            ExpectedHats = _physicalInventory?.Hats ?? 0,
+            CoverageSummary = BuildCoverageSummary(),
+            Controls = editor.Controls.Select(control => new CustomDeviceControl
+            {
+                Name = control.Name.Trim(),
+                Kind = control.Kind,
+                Input = string.Join(';', control.Inputs),
+                ExpectedPositions = control.ExpectedPositions
+            }).ToList()
+        };
+
+        try
+        {
+            await CustomDeviceProfileStore.SaveAsync(profile);
+            if (LastCapture is not null)
+            {
+                LastCapture.CoverageItems = _guidedCoverageItems.Select(item => new CoverageReportItem
+                {
+                    Name = item.Name, Kind = item.Kind, Status = item.Status, Evidence = item.Evidence, Inputs = item.Inputs.ToList()
+                }).ToList();
+                LastCapture.CoverageComplete = profile.CoverageComplete;
+                LastCapture.CoverageSummary = profile.CoverageSummary;
+            }
+            if (ReferenceEquals(entry, _selectedDevice))
+            {
+                await LoadJoystickLayoutAsync(entry);
+                InspectorTabs.SelectedIndex = 0;
+            }
+            _creatingCustomProfile = false;
+            SaveProfileDraftButton.Visibility = Visibility.Collapsed;
+            FooterStatusText.Text = $"Saved “{profile.Name}” to this computer’s local profile catalog. Use Export support to create a package for review.";
+        }
+        catch (Exception ex)
+        {
+            AppDialog.Show(this, $"The profile could not be saved locally.\n\n{ex.GetType().Name}: {ex.Message}", "Profile save failed", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private List<ProfileControlDraft> BuildProfileControlDrafts(CaptureSession capture)
+    {
+        if (_guidedCoverageItems.Count > 0)
+            return _guidedCoverageItems.Select(item => new ProfileControlDraft(string.Join(';', item.Inputs), item.Name, item.Kind, item.ExpectedPositions)).ToList();
+        var controls = new Dictionary<string, ProfileControlDraft>(StringComparer.OrdinalIgnoreCase);
+        foreach (var input in capture.Events)
+        {
+            if (input.Kind == "button" && TryReadButton(input.Control, out int button))
+                controls.TryAdd($"button:{button}", new ProfileControlDraft($"button:{button}", $"Button {button}", "button"));
+            else if (input.Kind == "axis" && input.Control.Length > 0)
+            {
+                string value = $"axis:{AxisProfileToken(input.Control)}";
+                controls.TryAdd(value, new ProfileControlDraft(value, $"{input.Control} axis", "axis"));
+            }
+            else if (input.Kind == "pov")
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(input.Control, @"^POV\s+(\d+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (match.Success)
+                {
+                    string value = $"hat:{match.Groups[1].Value}";
+                    controls.TryAdd(value, new ProfileControlDraft(value, $"Hat {match.Groups[1].Value}", "hat"));
+                }
+            }
+        }
+        return controls.Values.ToList();
+    }
+
+    private string BuildCoverageSummary()
+    {
+        int verified = _guidedCoverageItems.Count(item => item.IsVerified);
+        int absent = _guidedCoverageItems.Count(item => item.Status == "Not present");
+        int remaining = _guidedCoverageItems.Count - verified - absent;
+        if (_joystickLayoutProfile is { IsCustom: true, CustomProfile.PhysicalCountsKnown: false })
+            return $"{verified}/{_guidedCoverageItems.Count} recorded mappings verified; physical totals are unknown, so full coverage cannot be confirmed.";
+        if (_joystickLayoutProfile is not null)
+            return $"Matched profile checklist: {verified}/{_guidedCoverageItems.Count} verified · {absent} marked absent · {remaining} incomplete.";
+        if (_physicalInventory is not { CountsKnown: true } inventory)
+            return $"{verified} observed controls prepared; physical totals were not declared, so full coverage is unconfirmed.";
+        string inventoryText = inventory.InventoryMethod.StartsWith("guided-discovery", StringComparison.OrdinalIgnoreCase)
+            ? $"Tour-discovered, user-confirmed mappings: {inventory.Buttons} button inputs, {inventory.Axes} axes, {inventory.Hats} POV hats"
+            : $"User-declared physical inventory: {inventory.Buttons} buttons, {inventory.Axes} axes/knobs, {inventory.Hats} hats";
+        return $"{inventoryText} · {verified} verified · {absent} marked absent · {remaining} incomplete.";
+    }
+
+    private bool HasConfirmedCoveragePlan() =>
+        _physicalInventory?.CountsKnown == true ||
+        _joystickLayoutProfile is { IsCustom: false } ||
+        _joystickLayoutProfile is { IsCustom: true, CustomProfile.PhysicalCountsKnown: true };
+    private bool IsCoverageComplete() => HasConfirmedCoveragePlan() && _guidedCoverageItems.Count > 0 && _guidedCoverageItems.All(item => item.IsVerified);
+
+    private void UpdateStartCaptureButtonLabel()
+    {
+        if (_capture is not null) return;
+        bool hasSavedSession = LastCapture is not null && LastCapture.DeviceName.Equals(_selectedDevice?.Name, StringComparison.OrdinalIgnoreCase);
+        bool hasPendingItems = _guidedCoverageItems.Any(item => !item.IsResolved && item.Status != "Observed");
+        StartCaptureButton.Content = hasSavedSession
+            ? hasPendingItems ? "Resume incomplete checks" : HasConfirmedCoveragePlan() ? "Run verification again" : "Record more inputs"
+            : _joystickLayoutProfile is null ? "Start guided check" : "Start optional verification";
+    }
+
+    private async void SaveProfileDraftButton_Click(object sender, RoutedEventArgs e) => await CreateCustomProfileFromCaptureAsync();
+
+    private static string AxisProfileToken(string key) => key switch
+    {
+        "RotationX" => "rx", "RotationY" => "ry", "RotationZ" => "rz",
+        "Slider1" => "slider1", "Slider2" => "slider2",
+        _ => key.ToLowerInvariant()
+    };
+
+    private void ExportCustomProfileSupportPackage(CustomDeviceProfile profile)
+    {
+        string suggestedName = $"{System.Text.RegularExpressions.Regex.Replace(profile.Name, "[^A-Za-z0-9._-]", "_")}.kprofile";
+        var dialog = new SaveArtifactDialog(
+            "Export support package", ".kprofile", suggestedName,
+            "This package contains your custom profile and a diagnostic report. It is saved locally and is never uploaded. Review its contents before sharing.",
+            $"Profile: {profile.Name}\nDevice: {profile.MatchedDeviceName}\nProvider: {profile.Provider}\nCoverage: {BuildCoverageSummary()}\nCoverage confirmed: {(IsCoverageComplete() ? "yes" : "no")}\n\nThe package contains profile.json, diagnostic-report.json, and a README. The report includes device identifiers, Windows device names, runtime details, and guided input observations.") { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.SelectedPath is not string outputPath) return;
+        try
+        {
+            using var file = File.Create(outputPath);
+            using var archive = new ZipArchive(file, ZipArchiveMode.Create);
+            WriteEntry(archive, "profile.json", JsonSerializer.Serialize(profile, ReportJsonOptions));
+            WriteEntry(archive, "diagnostic-report.json", JsonSerializer.Serialize(BuildReport(), ReportJsonOptions));
+            WriteEntry(archive, "README.txt", $"Kontrol custom device profile support package\r\n\r\nCoverage: {BuildCoverageSummary()}\r\nConfirmed complete: {(IsCoverageComplete() ? "yes" : "no")}\r\n\r\nprofile.json is a versioned, offline-installable device profile. diagnostic-report.json contains the per-control guided checklist, unresolved/absent items, observed input mappings, and Windows input inventory for review. This package was created locally and has not been uploaded. Review both files before sharing.\r\n");
+            FooterStatusText.Text = "Custom profile support package exported locally.";
+        }
+        catch (Exception ex)
+        {
+            AppDialog.Show(this, $"The support package could not be exported.\n\n{ex.GetType().Name}: {ex.Message}", "Export failed", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void ExportProfileButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeCustomProfile is not null) ExportCustomProfileSupportPackage(_activeCustomProfile);
     }
 
     private void ApplyModelControlCounts(JoystickLayoutProfile profile)
@@ -930,16 +1312,144 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Count();
 
+        if (profile.IsCustom && profile.CustomProfile is { } custom)
+        {
+            bool discovered = custom.InventoryMethod.StartsWith("guided-discovery", StringComparison.OrdinalIgnoreCase);
+            AxisCountHeading.Text = custom.PhysicalCountsKnown ? discovered ? "DISCOVERED AXES" : "DECLARED AXES" : "RECORDED AXES";
+            AxisCountText.Text = custom.PhysicalCountsKnown ? custom.ExpectedAxes.ToString() : axes.ToString();
+            AxisCountDescription.Text = custom.PhysicalCountsKnown ? DescribeProfileAxes(profile) : "Recorded input types; physical total unknown";
+            ButtonCountHeading.Text = custom.PhysicalCountsKnown ? discovered ? "DISCOVERED BUTTONS" : "DECLARED BUTTONS" : "RECORDED BUTTONS";
+            ButtonCountText.Text = custom.PhysicalCountsKnown ? custom.ExpectedButtons.ToString() : buttons.ToString();
+            ButtonCountDescription.Text = custom.PhysicalCountsKnown ? discovered ? "Unique button inputs from the tour; review before sharing" : "Physical count supplied when profile was created" : "Recorded mappings; physical total unknown";
+            HatCountHeading.Text = custom.PhysicalCountsKnown ? discovered ? "DISCOVERED HATS / POVs" : "DECLARED HATS" : "RECORDED HATS";
+            HatCountText.Text = custom.PhysicalCountsKnown ? custom.ExpectedHats.ToString() : hats.ToString();
+            HatCountDescription.Text = custom.PhysicalCountsKnown ? discovered ? "Unique POV inputs from the tour; review before sharing" : DescribeProfileHats(profile) : "Recorded mappings; physical total unknown";
+            return;
+        }
+
         AxisCountHeading.Text = "PROFILE AXES";
         AxisCountText.Text = axes > 0 ? axes.ToString() : "—";
-        AxisCountDescription.Text = "Analog channels documented by model profile";
+        AxisCountDescription.Text = DescribeProfileAxes(profile);
         ButtonCountHeading.Text = "PROFILE BUTTONS";
         ButtonCountText.Text = buttons.ToString();
-        ButtonCountDescription.Text = "Physical button controls documented by profile";
-        HatCountHeading.Text = "PROFILE HATS";
+        ButtonCountDescription.Text = "Physical buttons documented by model profile";
+        HatCountHeading.Text = "PROFILE HATS / POVs";
         HatCountText.Text = hats.ToString();
-        HatCountDescription.Text = "Hat controls documented by model profile";
+        HatCountDescription.Text = DescribeProfileHats(profile);
     }
+
+    private static string DescribeProfileAxes(JoystickLayoutProfile profile)
+    {
+        var names = profile.Controls.SelectMany(control => control.Inputs)
+            .Where(input => input.Value.StartsWith("axis:", StringComparison.OrdinalIgnoreCase))
+            .Select(input => AxisName(AxisKeyForInput(input.Value) ?? input.Value[5..]))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return names.Count == 0 ? "Analog channels documented by profile" : string.Join(", ", names);
+    }
+
+    private static string DescribeProfileHats(JoystickLayoutProfile profile)
+    {
+        var positions = profile.Controls.Where(control => control.Kind.Equals("hat", StringComparison.OrdinalIgnoreCase))
+            .Select(control => control.ExpectedPositions > 0 ? control.ExpectedPositions : control.Parts.Count(part => !part.Equals("push", StringComparison.OrdinalIgnoreCase)))
+            .Where(count => count > 0).Distinct().Order().ToList();
+        string positionText = positions.Count == 0 ? "Hat switches documented by profile" : $"Profile lists {string.Join(" / ", positions)} hat directions";
+        return $"{positionText} · physical layout reference";
+    }
+
+    private void BuildProfileCoveragePlan(JoystickLayoutProfile profile)
+    {
+        _guidedCoverageItems.Clear();
+        _physicalInventory = profile.CustomProfile is { PhysicalCountsKnown: true } custom
+            ? new PhysicalInventory(true, custom.ExpectedButtons, custom.ExpectedAxes, custom.ExpectedHats, 0, profile.Name, custom.InventoryMethod)
+            : null;
+        foreach (var control in profile.Controls)
+        {
+            string kind = NormalizeControlKind(control.Kind);
+            var buttonInputs = control.Inputs.Where(input => TryReadButton(input.Value, out _)).ToList();
+            var axisInputs = control.Inputs.Where(input => input.Value.StartsWith("axis:", StringComparison.OrdinalIgnoreCase)).ToList();
+            var povInputs = control.Inputs.Where(input => System.Text.RegularExpressions.Regex.IsMatch(input.Value, @"^(?:hat|pov)\s*:?\s*\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
+
+            if (kind == "hat" && buttonInputs.Count > 0)
+            {
+                int required = control.ExpectedPositions > 0 ? Math.Max(control.ExpectedPositions, buttonInputs.Count) : buttonInputs.Count;
+                var row = NewCoverageRow(control.Name, "hat", $"Press and release each of the {buttonInputs.Count} mapped hat directions/actions.", required, false);
+                foreach (var input in buttonInputs) row.AddInput(input.Value);
+                _guidedCoverageItems.Add(row);
+                continue;
+            }
+            if (kind is "axis" or "stick" or "trigger" or "slider" || axisInputs.Count > 0)
+            {
+                foreach (var input in axisInputs)
+                {
+                    var row = NewCoverageRow($"{control.Name} · {input.Key.Split('.').LastOrDefault() ?? "axis"}", "axis", "Move this axis through both ends of its range and return it.", 0, false);
+                    row.AddInput(input.Value);
+                    _guidedCoverageItems.Add(row);
+                }
+                if (axisInputs.Count == 0) _guidedCoverageItems.Add(NewCoverageRow(control.Name, "axis", "Move through both ends of the range; the app will identify the changing axis.", 0, true));
+                continue;
+            }
+            if (kind == "hat" && povInputs.Count > 0)
+            {
+                int directions = control.ExpectedPositions > 0 ? control.ExpectedPositions : control.Parts.Count > 0 ? control.Parts.Count(part => !part.Equals("push", StringComparison.OrdinalIgnoreCase)) : 8;
+                var row = NewCoverageRow(control.Name, "hat", $"Cycle through {directions} directions. The app records the positions it sees.", directions, false);
+                foreach (var input in povInputs) row.AddInput(input.Value);
+                _guidedCoverageItems.Add(row);
+                continue;
+            }
+            if (buttonInputs.Count > 0)
+            {
+                foreach (var input in buttonInputs)
+                {
+                    var row = NewCoverageRow(control.Name, "button", "Press and release this button.", 0, false);
+                    row.AddInput(input.Value);
+                    _guidedCoverageItems.Add(row);
+                }
+                continue;
+            }
+            if (control.Inputs.Count == 0)
+                _guidedCoverageItems.Add(NewCoverageRow(control.Name, kind, "Operate this control; the app will identify its input mapping.", 0, true));
+            else
+                foreach (var input in control.Inputs)
+                {
+                    string inputKind = InputKind(input.Value);
+                    var row = NewCoverageRow(control.Name, inputKind, RequirementFor(inputKind), 0, false);
+                    row.AddInput(input.Value);
+                    _guidedCoverageItems.Add(row);
+                }
+        }
+        _coverageEventCursor = 0;
+        CoverageSummaryText.Text = profile.IsCustom && profile.CustomProfile is { CoverageComplete: false }
+            ? profile.CustomProfile.CoverageSummary
+            : "The checklist is based on the matched profile. Each row needs observed evidence; absent controls remain visible in the report.";
+        UpdateStartCaptureButtonLabel();
+        UpdateTourProgress();
+    }
+
+    private static GuidedCoverageItem NewCoverageRow(string name, string kind, string requirement, int expectedPositions, bool dynamic) =>
+        new() { Name = name, Kind = kind, Requirement = requirement, ExpectedPositions = expectedPositions, IsDynamic = dynamic };
+
+    private static string NormalizeControlKind(string kind) => kind.ToLowerInvariant() switch
+    {
+        "button" => "button", "hat" or "pov" => "hat", "trigger" => "trigger", "slider" => "slider",
+        "stick" => "stick", "axis" => "axis", "switch" => "switch", _ => "other"
+    };
+
+    private static string InputKind(string value)
+    {
+        if (TryReadButton(value, out _)) return "button";
+        if (value.StartsWith("axis:", StringComparison.OrdinalIgnoreCase)) return "axis";
+        if (System.Text.RegularExpressions.Regex.IsMatch(value, @"^(?:hat|pov)\s*:?\s*\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return "hat";
+        return "other";
+    }
+
+    private static string RequirementFor(string kind) => kind switch
+    {
+        "button" => "Press and release this button.",
+        "axis" => "Move through both ends of the range and return.",
+        "hat" => "Cycle through all directions and return to center.",
+        _ => "Operate this control and confirm its live input change."
+    };
 
     private bool ApplyProfileButtonMatrix(JoystickLayoutProfile profile)
     {
@@ -950,13 +1460,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             .Distinct()
             .Order()
             .ToArray();
-        if (mappedButtons.Length == 0) return false;
-
         _buttonIndicators.Clear();
         foreach (int index in mappedButtons)
             _buttonIndicators.Add(new ButtonIndicator(index, CatalogLabelForButton(index)));
-        ButtonMatrixTitle.Text = "PROFILE-MAPPED BUTTON SLOTS";
-        ButtonMatrixDescription.Text = $"Showing {mappedButtons.Length} mapped DirectInput slots, including button-like hat inputs. Unmapped API slots remain in Technical details.";
+        ButtonMatrixTitle.Text = "PROFILE-MAPPED BUTTONS";
+        ButtonMatrixDescription.Text = mappedButtons.Length == 0
+            ? "This profile has no button inputs mapped. Axes and hats are shown in their own views."
+            : $"Showing {mappedButtons.Length} button inputs recorded in this profile, including button-like hat directions. Other controller buttons are not shown here.";
+        ButtonMatrixHelpText.Text = "Press each mapped button to see its input light up. The guided check can verify that profile mappings match your device.";
         return true;
     }
 
@@ -975,6 +1486,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         ButtonMatrixTitle.Text = entry.Provider == "DirectInput" ? "DIRECTINPUT BUTTON SLOTS" : "WINDOWS BUTTONS";
         ButtonMatrixDescription.Text = "No profile mapping is available. These are API state slots, not a count of physical switches.";
+        ButtonMatrixHelpText.Text = "Press the device buttons to identify their inputs. This list shows inputs the system exposes and does not count physical switches.";
     }
 
     private static BitmapImage LoadFrozenProfileImage(string imagePath)
@@ -1004,9 +1516,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         DeviceProfileStatusText.Text = status;
         DeviceProfileBadgeText.Text = "Live inventory";
+        CreateProfileButton.Visibility = Visibility.Collapsed;
+        ExportProfileButton.Visibility = Visibility.Collapsed;
         LayoutCoverageText.Text = "LIVE INPUT";
         DeviceProfileFallback.Text = status;
         DeviceProfileFallback.Visibility = Visibility.Visible;
+        CustomProfileControlsViewport.Visibility = Visibility.Collapsed;
+        _profileControlSummaries.Clear();
         DeviceProfileViewport.Visibility = Visibility.Collapsed;
         DeviceProfileImage.Source = null;
         foreach (var (_, marker) in _layoutMarkers) DeviceProfileCanvas.Children.Remove(marker);
@@ -1056,25 +1572,384 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         var match = System.Text.RegularExpressions.Regex.Match(value, @"^axis\s*:?\s*([a-z0-9]+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (match.Success)
         {
-            string key = match.Groups[1].Value.ToUpperInvariant() switch { "RX" => "RotationX", "RY" => "RotationY", "RZ" => "RotationZ", "SLIDER1" => "Slider1", "SLIDER2" => "Slider2", var axis => axis };
-            if (snapshot.Axes.TryGetValue(key, out int current))
+            string key = match.Groups[1].Value.ToUpperInvariant() switch { "RX" => "RotationX", "RY" => "RotationY", "RZ" => "RotationZ", "SLIDER" => "Slider1", "SLIDER1" => "Slider1", "SLIDER2" => "Slider2", var axis => axis };
+            var axisValue = snapshot.Axes.FirstOrDefault(pair => pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(axisValue.Key))
             {
-                int baseline = (_capture?.Baseline ?? _deviceBaseline)?.Axes.GetValueOrDefault(key) ?? 0;
-                return Math.Abs((long)current - baseline) > 3000;
+                int baseline = (_capture?.Baseline ?? _deviceBaseline)?.Axes.FirstOrDefault(pair => pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value ?? 0;
+                return Math.Abs((long)axisValue.Value - baseline) > 3000;
             }
         }
         var hat = System.Text.RegularExpressions.Regex.Match(value, @"^(?:hat|pov)\s*:?\s*(\d+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         return hat.Success && int.TryParse(hat.Groups[1].Value, out int number) && number > 0 && number <= snapshot.Pov.Length && snapshot.Pov[number - 1].RawValue >= 0;
     }
 
-    private void UpdateTourProgress(bool completed = false)
+    private void UpdateGuidedCoverage(InputSnapshot snapshot)
     {
-        int mapped = _joystickLayoutProfile?.Controls.Sum(control => control.Inputs.Select(input => input.Value).Distinct(StringComparer.OrdinalIgnoreCase).Count()) ?? 0;
-        int observed = _observedLayoutInputs.Count;
-        TourProgressText.Text = completed
-            ? $"{observed} catalog inputs observed · session only"
-            : $"{observed} profile inputs observed";
-        TourProgressBar.Value = mapped == 0 ? 0 : Math.Min(100, observed * 100d / mapped);
+        if (_capture is null) return;
+        if (IsGuidedDiscoverySession())
+            AddUnconfirmedObservedInputs(_capture);
+        else
+            AssignDynamicCoverageInputs(snapshot);
+
+        foreach (var item in _guidedCoverageItems)
+        {
+            if (item.IsResolved || item.Status == "Observed") continue;
+            if (item.Kind == "button") EvaluateButtonCoverage(item, _capture);
+            else if (item.Kind == "axis") EvaluateAxisCoverage(item, _capture, snapshot);
+            else if (item.Kind == "hat") EvaluateHatCoverage(item, _capture);
+        }
+
+        _capture.CoverageItems = _guidedCoverageItems.Select(item => new CoverageReportItem
+        {
+            Name = item.Name,
+            Kind = item.Kind,
+            Status = item.Status,
+            Evidence = item.Evidence,
+            Inputs = item.Inputs.ToList()
+        }).ToList();
+        _capture.CoverageComplete = IsCoverageComplete();
+        _capture.CoverageSummary = BuildCoverageSummary();
+        UpdateTourProgress();
+    }
+
+    private bool IsGuidedDiscoverySession() =>
+        _physicalInventory is { CountsKnown: false } ||
+        (_creatingCustomProfile && _joystickLayoutProfile is { IsCustom: true, CustomProfile.PhysicalCountsKnown: false });
+
+    private void AddUnconfirmedObservedInputs(CaptureSession capture)
+    {
+        foreach (var input in capture.Events)
+        {
+            if (input.Kind is not ("button" or "axis" or "pov")) continue;
+            string key;
+            string value;
+            string kind;
+            string name;
+            if (input.Kind == "button" && TryReadButton(input.Control, out int button))
+            {
+                key = value = $"button:{button}"; kind = "button"; name = $"Button {button}";
+            }
+            else if (input.Kind == "axis")
+            {
+                key = value = $"axis:{AxisProfileToken(input.Control)}"; kind = "axis"; name = $"{input.Control} axis";
+            }
+            else
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(input.Control, @"^POV\s+(\d+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!match.Success) continue;
+                key = value = $"hat:{match.Groups[1].Value}"; kind = "hat"; name = $"POV {match.Groups[1].Value}";
+            }
+            if (_guidedCoverageItems.Any(item => item.Inputs.Contains(value, StringComparer.OrdinalIgnoreCase))) continue;
+            var requirement = kind switch
+            {
+                "button" => "Press and release this button input.",
+                "axis" => "Sweep this axis from neutral/rest through both ends, then return it.",
+                "hat" => "Cycle all directions, return to center, then finish this hat.",
+                _ => "Operate this input and verify its full range."
+            };
+            var row = NewCoverageRow(name, kind, requirement, 0, kind == "hat");
+            row.AddInput(value);
+            _guidedCoverageItems.Add(row);
+        }
+    }
+
+    private void AssignDynamicCoverageInputs(InputSnapshot snapshot)
+    {
+        var current = _guidedCoverageItems.FirstOrDefault(item => !item.IsResolved && item.Status != "Observed");
+        if (current is null || !current.IsDynamic) return;
+        var events = _capture!.Events;
+        if (current.Kind == "button" && current.Inputs.Count == 0)
+        {
+            var used = _guidedCoverageItems.Where(item => !ReferenceEquals(item, current)).SelectMany(item => item.Inputs).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var input in events.Skip(Math.Clamp(_coverageEventCursor, 0, events.Count)).Where(item => item.Kind == "button" && item.Value == "pressed"))
+            {
+                if (!TryReadButton(input.Control, out int button)) continue;
+                string mapping = $"button:{button}";
+                if (used.Contains(mapping)) continue;
+                current.AddInput(mapping);
+                break;
+            }
+        }
+        else if (current.Kind == "axis" && current.Inputs.Count == 0)
+        {
+            var baseline = _capture.Baseline;
+            if (baseline is not null)
+            {
+                var used = _guidedCoverageItems.Where(item => !ReferenceEquals(item, current)).SelectMany(item => item.Inputs).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var candidate = snapshot.Axes
+                    .Select(pair => (pair.Key, Delta: Math.Abs((long)pair.Value - baseline.Axes.GetValueOrDefault(pair.Key, pair.Value))))
+                    .Where(item => item.Delta >= 3000 && !used.Contains($"axis:{AxisProfileToken(item.Key)}"))
+                    .OrderByDescending(item => item.Delta).FirstOrDefault();
+                if (candidate.Key is not null) current.AddInput($"axis:{AxisProfileToken(candidate.Key)}");
+            }
+        }
+        else if (current.Kind == "hat")
+        {
+            foreach (var input in events.Skip(Math.Clamp(_coverageEventCursor, 0, events.Count)))
+            {
+                if (input.Kind == "pov")
+                {
+                    var match = System.Text.RegularExpressions.Regex.Match(input.Control, @"^POV\s+(\d+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (match.Success) current.AddInput($"hat:{match.Groups[1].Value}");
+                }
+                else if (input.Kind == "button" && input.Value == "pressed" && TryReadButton(input.Control, out int button))
+                {
+                    var used = _guidedCoverageItems.Where(item => !ReferenceEquals(item, current)).SelectMany(item => item.Inputs).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    string mapping = $"button:{button}";
+                    if (!used.Contains(mapping)) current.AddInput(mapping);
+                }
+            }
+        }
+        _coverageEventCursor = events.Count;
+    }
+
+    private void EvaluateButtonCoverage(GuidedCoverageItem item, CaptureSession capture)
+    {
+        var buttons = item.Inputs.Select(value => TryReadButton(value, out int number) ? number : 0).Where(number => number > 0).ToArray();
+        if (buttons.Length == 0)
+        {
+            item.SetProgress("Not tested", item.IsDynamic ? "Waiting for a button press and release." : "The profile has no input mapping for this control.");
+            return;
+        }
+        bool allComplete = true;
+        foreach (int button in buttons)
+        {
+            var transitions = capture.Events.Where(input => input.Kind == "button" && TryReadButton(input.Control, out int index) && index == button).ToList();
+            int pressIndex = transitions.FindIndex(input => input.Value == "pressed");
+            bool releasedAfterPress = pressIndex >= 0 && transitions.Skip(pressIndex + 1).Any(input => input.Value == "released");
+            item.PressSeen |= pressIndex >= 0;
+            item.ReleaseSeen |= releasedAfterPress;
+            allComplete &= pressIndex >= 0 && releasedAfterPress;
+        }
+        item.SetProgress(allComplete ? "Verified" : item.PressSeen ? "In progress" : "Not tested",
+            allComplete ? "Press and release observed." : item.PressSeen ? "Press seen; release the control to finish." : "Press this control, then release it.");
+    }
+
+    private void EvaluateAxisCoverage(GuidedCoverageItem item, CaptureSession capture, InputSnapshot current)
+    {
+        if (item.Inputs.Count == 0)
+        {
+            item.SetProgress("Not tested", "No axis mapping detected yet. Move one analog control through its range.");
+            return;
+        }
+        var mappedAxes = item.Inputs.Select(AxisKeyForInput).Where(key => key is not null).Cast<string>().ToArray();
+        if (mappedAxes.Length == 0) { item.SetProgress("Needs review", "The profile input could not be interpreted as an axis."); return; }
+        double minimumSpan = 100;
+        var spans = new List<string>();
+        foreach (string key in mappedAxes)
+        {
+            var monitor = _axisMonitors.FirstOrDefault(axis => axis.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (monitor is null) { minimumSpan = 0; continue; }
+            var positions = capture.Snapshots.Append(current)
+                .Where(sample => sample.Axes.Keys.Any(axisKey => axisKey.Equals(key, StringComparison.OrdinalIgnoreCase)))
+                .Select(sample => monitor.PositionPercentFor(sample.Axes.First(pair => pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value))
+                .ToArray();
+            double span = positions.Length == 0 ? 0 : positions.Max() - positions.Min();
+            minimumSpan = Math.Min(minimumSpan, span);
+            double? baselinePosition = capture.Baseline?.Axes.FirstOrDefault(pair => pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) is { Key: not null } baseline
+                ? monitor.PositionPercentFor(baseline.Value)
+                : null;
+            var assessment = ClassifyAxisRange(baselinePosition, positions.Length == 0 ? 50 : positions.Min(), positions.Length == 0 ? 50 : positions.Max());
+            spans.Add($"{key}: {span:0}% span; {assessment.Description}");
+        }
+        bool fullRange = minimumSpan >= 70;
+        item.SetProgress(fullRange ? "Verified" : minimumSpan > 4 ? "In progress" : "Not tested",
+            fullRange ? $"Broad axis travel observed. {string.Join(" · ", spans)}" : $"Range observed: {string.Join(" · ", spans)}. Continue toward both ends and return the control to its neutral/rest position.");
+    }
+
+    private static AxisRangeAssessment ClassifyAxisRange(double? baselinePercent, double observedMinimumPercent, double observedMaximumPercent)
+    {
+        if (baselinePercent is null) return new("Inconclusive", null, "Starting position unavailable");
+        double baseline = baselinePercent.Value;
+        double span = observedMaximumPercent - observedMinimumPercent;
+        if (span < 70) return new("Inconclusive", null, $"Sweep covers {span:0}% of range; move farther toward both ends");
+        if (baseline is >= 35 and <= 65 && observedMinimumPercent <= 20 && observedMaximumPercent >= 80)
+            return new("Centered/bipolar candidate", baseline, $"Centered/bipolar candidate; neutral/start at {baseline:0}% of range");
+        if (baseline <= 15 && observedMaximumPercent >= 80)
+            return new("One-sided, rest near minimum candidate", baseline, $"One-sided candidate; rest/start near minimum ({baseline:0}% of range)");
+        if (baseline >= 85 && observedMinimumPercent <= 20)
+            return new("One-sided, rest near maximum candidate", baseline, $"One-sided candidate; rest/start near maximum ({baseline:0}% of range)");
+        return new("Inconclusive", null, $"Sweep observed, but the starting position ({baseline:0}%) does not establish neutral/rest behavior");
+    }
+
+    private void EvaluateHatCoverage(GuidedCoverageItem item, CaptureSession capture)
+    {
+        var buttonInputs = item.Inputs.Where(value => TryReadButton(value, out _)).ToList();
+        if (buttonInputs.Count > 0)
+        {
+            int verifiedActions = 0;
+            foreach (string value in buttonInputs)
+            {
+                _ = TryReadButton(value, out int button);
+                var transitions = capture.Events.Where(input => input.Kind == "button" && TryReadButton(input.Control, out int index) && index == button).ToList();
+                int pressed = transitions.FindIndex(input => input.Value == "pressed");
+                if (pressed >= 0 && transitions.Skip(pressed + 1).Any(input => input.Value == "released"))
+                {
+                    verifiedActions++;
+                    item.SeenPositions.Add(value);
+                }
+            }
+            int required = item.ExpectedPositions > 0 ? Math.Max(item.ExpectedPositions, buttonInputs.Count) : Math.Max(4, buttonInputs.Count);
+            bool verified = verifiedActions >= required;
+            item.SetProgress(verified ? "Verified" : verifiedActions > 0 ? "In progress" : "Not tested",
+                $"{verifiedActions}/{required} distinct hat actions pressed and released." );
+            return;
+        }
+
+        var povNumbers = item.Inputs.Select(value => System.Text.RegularExpressions.Regex.Match(value, @"^(?:hat|pov)\s*:?(\d+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            .Where(match => match.Success).Select(match => int.Parse(match.Groups[1].Value)).ToArray();
+        if (povNumbers.Length == 0)
+        {
+            item.SetProgress("Not tested", "Cycle the hat; no POV or directional button mapping has been detected yet.");
+            return;
+        }
+        foreach (var input in capture.Events.Where(input => input.Kind == "pov"))
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(input.Control, @"^POV\s+(\d+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!match.Success || !povNumbers.Contains(int.Parse(match.Groups[1].Value))) continue;
+            string direction = input.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            if (!string.IsNullOrWhiteSpace(direction) && !direction.Equals("Centered", StringComparison.OrdinalIgnoreCase)) item.SeenPositions.Add(direction);
+        }
+        int expected = item.ExpectedPositions > 0 ? item.ExpectedPositions : 8;
+        bool complete = item.ExpectedPositions > 0 && item.SeenPositions.Count >= expected;
+        item.SetProgress(complete ? "Verified" : item.SeenPositions.Count > 0 ? "In progress" : "Not tested",
+            item.ExpectedPositions == 0
+                ? $"{item.SeenPositions.Count} directions observed: {string.Join(", ", item.SeenPositions.OrderBy(value => value, StringComparer.OrdinalIgnoreCase))}. Finish the hat after cycling every position."
+                : $"{Math.Min(item.SeenPositions.Count, expected)}/{expected} directions observed: {(item.SeenPositions.Count == 0 ? "none" : string.Join(", ", item.SeenPositions.OrderBy(value => value, StringComparer.OrdinalIgnoreCase)))}.");
+    }
+
+    private void UpdateTourProgress()
+    {
+        var pending = _guidedCoverageItems.FirstOrDefault(item => !item.IsResolved && item.Status != "Observed");
+        int total = _guidedCoverageItems.Count;
+        int verified = _guidedCoverageItems.Count(item => item.IsVerified);
+        int absent = _guidedCoverageItems.Count(item => item.Status == "Not present");
+        int remaining = total - verified - absent;
+        if (HasConfirmedCoveragePlan())
+        {
+            bool profileVerified = pending is null && absent == 0 && total > 0 && _joystickLayoutProfile is { IsCustom: false };
+            TourProgressText.Text = total == 0 ? "No controls listed" : profileVerified
+                ? $"Profile verified · {verified}/{total} controls responded"
+                : $"{verified}/{total} verified · {absent} absent · {remaining} remain";
+            TourProgressBar.Value = total == 0 ? 0 : verified * 100d / total;
+            GuidedStepPrompt.Text = pending is null
+                ? absent > 0 ? $"Check complete with {absent} profile item(s) marked not present. Review the mismatch; it may indicate a different configuration or an incorrect profile."
+                    : profileVerified ? $"All {total} controls in the matched profile responded. The check does not change the joystick or profile. Save a diagnostic report only if you’re troubleshooting; otherwise, you’re done."
+                    : "All listed controls are verified. Stop the tour to review the coverage report."
+                : $"Next: {pending.Name}. {pending.Requirement}";
+            CoverageSummaryText.Text = _physicalInventory is { CountsKnown: true } inventory
+                ? inventory.InventoryMethod.StartsWith("guided-discovery", StringComparison.OrdinalIgnoreCase)
+                    ? $"Tour-discovered mappings: {inventory.Buttons} button inputs · {inventory.Axes} axes · {inventory.Hats} POV hats. You confirmed the tour covered every control; button-based hats may need relabeling in the profile editor."
+                    : $"Declared inventory: {inventory.Buttons} buttons · {inventory.Axes} axes/knobs · {inventory.Hats} hats. Progress is based on this physical list."
+                : _joystickLayoutProfile?.IsCustom == true && _activeCustomProfile is { CoverageComplete: false }
+                    ? _activeCustomProfile.CoverageSummary
+                    : "Expected controls come from the matched model profile. If your device differs, mark absent items; the report will preserve the mismatch.";
+        }
+        else
+        {
+            int recorded = _guidedCoverageItems.Count;
+            TourProgressText.Text = recorded > 0
+                ? $"{_guidedCoverageItems.Count(item => item.IsVerified)}/{recorded} discovered mappings verified · physical count not confirmed"
+                : "0 inputs observed · physical coverage unconfirmed";
+            TourProgressBar.Value = 0;
+            GuidedStepPrompt.Text = pending is not null
+                ? $"Next: {pending.Name}. {pending.Requirement}"
+                : recorded > 0
+                    ? "All recorded mappings were observed, but without a physical inventory the app cannot confirm that no control was missed."
+                    : "Move one physical control at a time. The app lists input changes, but cannot know whether another physical control was missed.";
+            CoverageSummaryText.Text = IsGuidedDiscoverySession()
+                ? $"{recorded} unique inputs discovered so far. Press/release each button, sweep each axis through at least 70% of its range, and finish each POV hat. Then confirm whether the tour included every physical control."
+                : _activeCustomProfile?.CoverageSummary ?? "No physical totals were declared. The report will include observed inputs and explicitly state that full physical coverage could not be confirmed.";
+        }
+        MarkCurrentControlAbsentButton.Visibility = pending is not null && _capture is not null ? Visibility.Visible : Visibility.Collapsed;
+        FinishCurrentHatButton.Visibility = pending is { Kind: "hat", ExpectedPositions: 0, IsDynamic: true } && _capture is not null ? Visibility.Visible : Visibility.Collapsed;
+        ConfirmFourWayHatButton.Visibility = pending is { Kind: "hat", ExpectedPositions: 8 } && pending.SeenPositions.Count >= 4 && _capture is not null ? Visibility.Visible : Visibility.Collapsed;
+        FinishDiscoveryButton.Visibility = IsGuidedDiscoverySession() && _capture is not null && _guidedCoverageItems.Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStartCaptureButtonLabel();
+    }
+
+    private void FinishDiscoveryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_capture is null || !IsGuidedDiscoverySession()) return;
+        if (_guidedCoverageItems.Count == 0)
+        {
+            AppDialog.Show(this, "No new input mappings have been observed yet. Operate each physical control one at a time, then finish the listed checks.", "Nothing discovered yet", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var incomplete = _guidedCoverageItems.FirstOrDefault(item => !item.IsVerified);
+        if (incomplete is not null)
+        {
+            GuidedStepPrompt.Text = $"Finish or resolve {incomplete.Name} before completing discovery. {incomplete.Evidence}";
+            AppDialog.Show(this, $"{incomplete.Name} is still {incomplete.Status.ToLowerInvariant()}. Complete its check first, or mark it absent if it is not on this device.", "Discovery is not complete", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        int buttons = _guidedCoverageItems.Count(item => item.Kind == "button");
+        int axes = _guidedCoverageItems.Count(item => item.Kind == "axis");
+        int hats = _guidedCoverageItems.Count(item => item.Kind == "hat");
+        string counts = $"{buttons} button inputs, {axes} axes, and {hats} POV hats";
+        string warning = "These totals count unique input mappings observed during this tour. A hat reported as four directional buttons appears as button inputs until you identify it while editing the profile. Confirm only if you operated every physical control.";
+        if (AppDialog.Show(this, $"The tour verified {counts}.\n\n{warning}\n\nDo these totals cover every physical control on this device?", "Confirm discovered controls", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        string profileName = _physicalInventory?.ProfileName ?? _activeCustomProfile?.Name ?? _selectedDevice?.ProductName ?? _selectedDevice?.Name ?? "Custom device";
+        _physicalInventory = new PhysicalInventory(true, buttons, axes, hats, 0, profileName, "guided-discovery-user-confirmed");
+        _capture.CoveragePlanSource = "guided-discovery-user-confirmed";
+        _capture.Events.Add(new InputEvent
+        {
+            TimestampUtc = DateTime.UtcNow,
+            Kind = "coverage",
+            Control = "Physical inventory",
+            Value = $"User confirmed discovered totals: {counts}"
+        });
+        if (_lastSnapshot is not null) UpdateGuidedCoverage(_lastSnapshot);
+        UpdateTourProgress();
+    }
+
+    private static string? AxisKeyForInput(string input)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(input, @"^axis\s*:?\s*([a-z0-9]+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!match.Success) return null;
+        return match.Groups[1].Value.ToUpperInvariant() switch
+        {
+            "RX" => "RotationX", "RY" => "RotationY", "RZ" => "RotationZ", "SLIDER" or "SLIDER1" => "Slider1", "SLIDER2" => "Slider2",
+            var key => key
+        };
+    }
+
+    private void MarkCurrentControlAbsent_Click(object sender, RoutedEventArgs e)
+    {
+        var item = _guidedCoverageItems.FirstOrDefault(candidate => !candidate.IsResolved && candidate.Status != "Observed");
+        if (item is null) return;
+        item.SetProgress("Not present", "User marked this profile control absent on the current setup.");
+        _capture?.Events.Add(new InputEvent { TimestampUtc = DateTime.UtcNow, Kind = "coverage", Control = item.Name, Value = "marked absent by user" });
+        UpdateTourProgress();
+    }
+
+    private void FinishCurrentHat_Click(object sender, RoutedEventArgs e)
+    {
+        var item = _guidedCoverageItems.FirstOrDefault(candidate => !candidate.IsResolved && candidate.Status != "Observed" && candidate.Kind == "hat");
+        if (item is null) return;
+        int count = item.SeenPositions.Count;
+        if (count < 4)
+        {
+            AppDialog.Show(this, "At least four distinct hat positions or directional inputs must be observed before confirming this hat.", "Hat not fully recorded", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        item.ExpectedPositions = count;
+        item.SetProgress("Verified", $"User confirmed this hat is complete after {count} distinct positions/actions were observed.");
+        UpdateTourProgress();
+    }
+
+    private void ConfirmFourWayHat_Click(object sender, RoutedEventArgs e)
+    {
+        var item = _guidedCoverageItems.FirstOrDefault(candidate => !candidate.IsResolved && candidate.Kind == "hat" && candidate.ExpectedPositions == 8);
+        if (item is null) return;
+        item.ExpectedPositions = 4;
+        EvaluateHatCoverage(item, _capture ?? LastCapture ?? new CaptureSession());
+        UpdateTourProgress();
     }
 
     private string BuildDeviceLayout(DeviceEntry device)
@@ -1225,13 +2100,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             {
                 RecordBufferedUpdates(result.BufferedUpdates, snapshot.TimestampUtc);
                 RecordSnapshot(snapshot);
+                UpdateGuidedCoverage(snapshot);
             }
             else _lastSnapshot = snapshot;
         }
         catch (Exception ex)
         {
             if (!ReferenceEquals(selected, _selectedDevice)) return;
-            FooterStatusText.Text = $"Input polling error: {ex.GetType().Name}: {ex.Message}. Try Refresh devices.";
+            FooterStatusText.Text = $"Input polling error: {ex.GetType().Name}: {ex.Message}. Reselect the controller after it reconnects.";
             selected.EnumerationErrors = selected.EnumerationErrors.Append($"Live input polling failed: {ex.GetType().Name}: {ex.Message}").ToList();
             StopCapture();
             _pollTimer.Stop();
@@ -1315,7 +2191,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             indicator.SetPressed(pressed);
         }
         int pressedCount = snapshot.Buttons.Count(button => button);
-        if (_joystickLayoutProfile is null || !_joystickLayoutProfile.Controls.SelectMany(control => control.Inputs).Any(input => TryReadButton(input.Value, out _)))
+        if (_joystickLayoutProfile is null)
         {
             while (_buttonIndicators.Count < snapshot.Buttons.Length)
             {
@@ -1325,10 +2201,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 _buttonIndicators.Add(indicator);
             }
         }
-        string heldText = $"{pressedCount} held · state array has {snapshot.Buttons.Length} entries";
+        int mappedButtonCount = _joystickLayoutProfile?.Controls.SelectMany(control => control.Inputs)
+            .Select(input => TryReadButton(input.Value, out int button) ? button : 0)
+            .Where(button => button > 0)
+            .Distinct()
+            .Count() ?? 0;
+        string heldText = _joystickLayoutProfile is null
+            ? $"{pressedCount} button inputs active"
+            : $"{_buttonIndicators.Count(indicator => indicator.IsPressed)} of {mappedButtonCount} mapped buttons pressed";
         if (HeldCountText.Text != heldText) HeldCountText.Text = heldText;
-        string stateCount = snapshot.Buttons.Length.ToString();
-        if (StateCountText.Text != stateCount) StateCountText.Text = stateCount;
         foreach (var axis in _axisMonitors)
             if (snapshot.Axes.TryGetValue(axis.Key, out int value)) axis.Update(value);
         string switchKind = snapshot.InputProvider == "DirectInput" ? "POV" : "Switch";
@@ -1346,7 +2227,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         UpdateGimbalDot(snapshot);
         UpdateLayoutMarkers(snapshot);
-        if (_capture is not null) UpdateTourProgress();
         if (_capture is not null)
         {
             foreach (var control in _joystickLayoutProfile?.Controls ?? [])
@@ -1372,39 +2252,63 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (_selectedDevice is null || _lastSnapshot is null) return;
         try { _ = _joystick?.GetBufferedData(); } catch { }
-        _capture = new CaptureSession
+        bool resume = LastCapture is not null && LastCapture.DeviceName == _selectedDevice.Name &&
+            _guidedCoverageItems.Any(item => !item.IsResolved && item.Status != "Observed");
+        if (resume)
         {
-            StartedUtc = DateTime.UtcNow,
-            DeviceInstanceGuid = _selectedDevice.InstanceGuid,
-            DeviceName = _selectedDevice.Name,
-            Baseline = _lastSnapshot,
-            DirectInputBufferSize = _selectedDevice.BufferedInputBufferSizeActual
-        };
-        _observedLayoutInputs.Clear();
-        TourProgressText.Text = "0 profile inputs observed";
-        TourProgressBar.Value = 0;
-        _capture.Events.Add(new InputEvent
+            _capture = LastCapture;
+            _capture!.EndedUtc = null;
+            _capture.Events.Add(new InputEvent { TimestampUtc = DateTime.UtcNow, Control = "Tour resumed", Value = "Continuing remaining checklist items", Kind = "resume" });
+        }
+        else
         {
-            TimestampUtc = _capture.StartedUtc,
-            Control = "Baseline",
-            Value = DescribeSnapshot(_lastSnapshot),
-            Kind = "baseline"
-        });
-        _capture.Snapshots.Add(_lastSnapshot);
+            foreach (var item in _guidedCoverageItems) item.ResetForNewTour(item.IsDynamic);
+            _observedLayoutInputs.Clear();
+            _capture = new CaptureSession
+            {
+                StartedUtc = DateTime.UtcNow,
+                DeviceInstanceGuid = _selectedDevice.InstanceGuid,
+                DeviceName = _selectedDevice.Name,
+                Baseline = _lastSnapshot,
+                DirectInputBufferSize = _selectedDevice.BufferedInputBufferSizeActual,
+                CoveragePlanSource = IsGuidedDiscoverySession() ? "guided-discovery" : _joystickLayoutProfile is not null ? "matched-profile" : _physicalInventory?.CountsKnown == true ? "declared-physical-inventory" : "no-physical-counts-declared"
+            };
+            _capture.Events.Add(new InputEvent
+            {
+                TimestampUtc = _capture.StartedUtc,
+                Control = "Baseline",
+                Value = DescribeSnapshot(_lastSnapshot),
+                Kind = "baseline"
+            });
+            _capture.Snapshots.Add(_lastSnapshot);
+            _visibleEvents.Clear();
+            AddVisibleEvent($"Baseline recorded: {DescribeSnapshot(_lastSnapshot)}");
+        }
+        _coverageEventCursor = _capture.Events.Count;
         LastCapture = _capture;
-        _visibleEvents.Clear();
-        AddVisibleEvent($"Baseline recorded: {DescribeSnapshot(_lastSnapshot)}");
-        CaptureInstruction.Text = "Tour each control one at a time: press and release every button; move each analog control (sticks, triggers, throttle levers, sliders, and rotary controls) through its range and back; then cycle each hat or selector through every position. Only observed input changes can be included in the capture. Buttons held in the baseline need to be released and pressed to verify them. Stop the check when finished.";
+        CaptureInstruction.Text = IsGuidedDiscoverySession()
+            ? "Axes are measured from the starting position, so leave centered sticks centered and triggers at rest before you start. Operate every control one at a time; new unique mappings appear in the checklist. Finish each button/axis/hat check, then confirm discovery only when every physical control has been exercised."
+            : _physicalInventory?.CountsKnown == true || _joystickLayoutProfile is not null
+            ? "Before starting, center sticks or leave triggers at rest. Follow each checklist prompt: press/release buttons, sweep each axis to both ends and return, and cycle each hat. You can resume after stopping; unresolved items stay listed."
+            : "Move one physical control at a time. Observed input slots will be listed, but without declared physical counts the app cannot confirm that no control was missed.";
         StartCaptureButton.IsEnabled = false;
         StopCaptureButton.IsEnabled = true;
-        CaptureStatusText.Text = "Recording input changes";
-        FooterStatusText.Text = "Guided check started. Test the controls now; the window records changes locally in memory.";
-        EventCountText.Text = "1 captured";
+        StartCaptureButton.Content = resume ? "Resume remaining checks" : "Start guided verification";
+        SaveProfileDraftButton.Visibility = Visibility.Collapsed;
+        CaptureStatusText.Text = resume ? "Resumed guided check" : "Recording local verification evidence";
+        FooterStatusText.Text = resume ? "Guided check resumed. Continue with the highlighted control." : "Guided verification started. Samples and progress stay local in memory.";
+        EventCountText.Text = $"{_capture.Events.Count} captured";
+        UpdateTourProgress();
     }
 
     private async void StopCaptureButton_Click(object sender, RoutedEventArgs e)
     {
+        bool buildingProfile = _creatingCustomProfile;
         StopCapture();
+        SaveProfileDraftButton.Visibility = buildingProfile ? Visibility.Visible : Visibility.Collapsed;
+        SaveProfileDraftButton.Content = IsCoverageComplete()
+            ? "Save verified profile"
+            : "Save profile with gaps";
         await SaveAutomaticReportIfRequestedAsync();
     }
 
@@ -1412,16 +2316,18 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (_capture is not null)
         {
+            if (_lastSnapshot is not null) UpdateGuidedCoverage(_lastSnapshot);
             _capture.EndedUtc = DateTime.UtcNow;
             _capture.AxisSummaries = BuildAxisSummaries(_selectedDevice, _capture.Snapshots);
             LastCapture = _capture;
-            UpdateTourProgress(completed: true);
+            UpdateTourProgress();
             _capture = null;
-            CaptureStatusText.Text = "Check stopped · results kept in memory";
-            FooterStatusText.Text = $"Guided check stopped at {DateTime.Now:T}. Review the event list, then save a report.";
+            CaptureStatusText.Text = "Check paused · results kept in memory";
+            FooterStatusText.Text = $"Guided check paused at {DateTime.Now:T}. Review the remaining coverage or resume later.";
         }
         StopCaptureButton.IsEnabled = false;
         StartCaptureButton.IsEnabled = _selectedDevice is not null && (_joystick is not null || _rawGameController is not null);
+        UpdateStartCaptureButtonLabel();
         if (_selectedDevice is null) CaptureStatusText.Text = "Not recording";
     }
 
@@ -1533,32 +2439,53 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         var samples = snapshots.ToArray();
         if (device is null || samples.Length == 0) return [];
         var summaries = new List<AxisObservation>();
-        foreach (var axis in device.Objects.Where(item => item.InputCategory == "Axis" && item.StateValueKey is not null))
+        var axisObjects = device.Objects.Where(item => item.InputCategory == "Axis" && item.StateValueKey is not null).ToList();
+        var axisKeys = axisObjects.Select(axis => axis.StateValueKey!)
+            .Concat(device.Provider == "Windows.Gaming.Input" ? samples.SelectMany(sample => sample.Axes.Keys) : [])
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (string key in axisKeys)
         {
-            string key = axis.StateValueKey!;
             int[] values = samples.Where(sample => sample.Axes.ContainsKey(key)).Select(sample => sample.Axes[key]).ToArray();
             if (values.Length == 0) continue;
-            string? rangeText = axis.Properties.FirstOrDefault(property => property.Name == "Range")?.Value;
+            var axis = axisObjects.FirstOrDefault(item => item.StateValueKey!.Equals(key, StringComparison.OrdinalIgnoreCase));
+            string? rangeText = axis?.Properties.FirstOrDefault(property => property.Name.Equals("Range", StringComparison.OrdinalIgnoreCase))?.Value;
             var (rangeMinimum, rangeMaximum) = ParseInputRange(rangeText);
+            string rangeSource = "DirectInput range property unavailable";
+            if (device.Provider == "Windows.Gaming.Input")
+            {
+                rangeMinimum = 0;
+                rangeMaximum = 65535;
+                rangeSource = "Windows.Gaming.Input normalized axis value (0–1 mapped to 0–65535)";
+            }
+            else if (rangeMinimum is int directInputMinimum && rangeMaximum is int directInputMaximum && directInputMaximum > directInputMinimum)
+                rangeSource = "DirectInput axis range property";
             double? baselinePositionPercent = null;
             double? observedRangeCoveragePercent = null;
+            AxisRangeAssessment assessment = new("Inconclusive", null, "Configured axis range unavailable");
             if (rangeMinimum is int minimum && rangeMaximum is int maximum && maximum > minimum)
             {
-                baselinePositionPercent = (values[0] - minimum) * 100d / (maximum - minimum);
-                observedRangeCoveragePercent = (values.Max() - (double)values.Min()) * 100d / (maximum - minimum);
+                baselinePositionPercent = Math.Clamp((values[0] - minimum) * 100d / (maximum - minimum), 0, 100);
+                double minimumObservedPercent = Math.Clamp((values.Min() - (double)minimum) * 100d / (maximum - minimum), 0, 100);
+                double maximumObservedPercent = Math.Clamp((values.Max() - (double)minimum) * 100d / (maximum - minimum), 0, 100);
+                observedRangeCoveragePercent = maximumObservedPercent - minimumObservedPercent;
+                assessment = ClassifyAxisRange(baselinePositionPercent, minimumObservedPercent, maximumObservedPercent);
             }
             summaries.Add(new AxisObservation
             {
-                ObjectName = axis.Name,
+                ObjectName = axis?.Name ?? AxisName(key),
                 StateValueKey = key,
-                UsagePage = axis.UsagePage,
-                Usage = axis.Usage,
+                UsagePage = axis?.UsagePage ?? 0,
+                Usage = axis?.Usage ?? 0,
                 ExpectedDirectInputRange = rangeText,
+                RangeSource = rangeSource,
                 ConfiguredMinimum = rangeMinimum,
                 ConfiguredMaximum = rangeMaximum,
                 SampleCount = values.Length,
                 BaselineValue = values[0],
                 BaselinePositionPercent = baselinePositionPercent,
+                RangeBehavior = assessment.Classification,
+                NeutralPositionPercent = assessment.NeutralPositionPercent,
+                RangeAssessment = assessment.Description,
                 MinimumObserved = values.Min(),
                 MaximumObserved = values.Max(),
                 ObservedSpanMidpoint = values.Min() + ((long)values.Max() - values.Min()) / 2,
@@ -1588,19 +2515,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (_selectedDevice is null) return;
         if (_capture is not null) StopCapture();
-        string summary = $"Device: {_selectedDevice.Name}\nSelected input provider: {_selectedDevice.Provider}.\nReported controls: {_selectedDevice.ReportedButtonCount} buttons, {_selectedDevice.ReportedAxisCount} axes, {_selectedDevice.ReportedSwitchCount} switches/POVs.\nDirectInput button objects: {_selectedDevice.ButtonObjectCount}.\nAttached DirectInput devices inventoried: {_directInputInventory.Count}.\nWindows HID devices listed: {_selectedDevice.HidDevices.Count}; HID interfaces with parsed descriptor capabilities: {_selectedDevice.HidInterfaces.Count}.\nCaptured events: {_capture?.Events.Count ?? LastCapture?.Events.Count ?? 0}; DirectInput buffered events: {_capture?.BufferedEvents.Count ?? LastCapture?.BufferedEvents.Count ?? 0}; snapshots: {_capture?.Snapshots.Count ?? LastCapture?.Snapshots.Count ?? 0}.\n\nThe archive preserves the full attached DirectInput inventory and its device/object properties. Live snapshots identify their input provider. DirectInput buffered changes and force-feedback details are included when available from the selected DirectInput device. Keyboard and pointer devices are inventoried but their input is not recorded. Raw HID input report bytes are not included.\n\nNothing is uploaded. Choose where to save the archive. Review this summary before continuing.";
-        if (MessageBox.Show(this, summary, "Review diagnostic report", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
-
-        var dialog = new SaveFileDialog
-        {
-            Title = "Save Kontrol Device Inspector report",
-            FileName = $"Kontrol-Device-Report-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
-            Filter = "Diagnostic archive (*.zip)|*.zip",
-            AddExtension = true,
-            DefaultExt = ".zip",
-            OverwritePrompt = true
-        };
-        if (dialog.ShowDialog(this) != true) return;
+        var savedCapture = _capture ?? LastCapture;
+        string coverage = savedCapture?.CoverageSummary ?? BuildCoverageSummary();
+        string summary = $"Device: {_selectedDevice.Name}\nInput provider: {_selectedDevice.Provider}\n\nCoverage: {coverage}\nCoverage confirmed: {(savedCapture?.CoverageComplete == true ? "yes" : "no")}\n\nReported API slots: {_selectedDevice.ReportedButtonCount} buttons, {_selectedDevice.ReportedAxisCount} axes, {_selectedDevice.ReportedSwitchCount} switches/POVs\nDirectInput button objects: {_selectedDevice.ButtonObjectCount}\nAttached DirectInput devices inventoried: {_directInputInventory.Count}\nWindows HID devices: {_selectedDevice.HidDevices.Count}; parsed HID interfaces: {_selectedDevice.HidInterfaces.Count}\nCaptured events: {savedCapture?.Events.Count ?? 0}; buffered events: {savedCapture?.BufferedEvents.Count ?? 0}; snapshots: {savedCapture?.Snapshots.Count ?? 0}\n\nThe archive includes the attached DirectInput inventory, device/object properties, guided checklist evidence, unresolved or absent controls, and observed input mappings. API slot counts are not physical counts. Keyboard and pointer devices are inventoried but their input is not recorded. Raw HID input report bytes are not included. Nothing is uploaded.";
+        var dialog = new SaveArtifactDialog(
+            "Save diagnostic report", ".zip", $"Kontrol-Device-Report-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+            "Review the summary, choose a file name and folder, then save the archive locally. Attach it to your support reply yourself; this app does not send it.", summary) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.SelectedPath is not string outputPath) return;
         try
         {
             BeginBackgroundActivity("Collecting detailed DirectInput diagnostics…");
@@ -1614,13 +2535,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             }
             _directInputInventory = fullInventory;
             var report = BuildReport();
-            await Task.Run(() => WriteArchive(dialog.FileName, report));
-            MessageBox.Show(this, $"Report saved locally:\n{dialog.FileName}\n\nAttach this ZIP to your support reply. It has not been sent anywhere.", "Report saved", MessageBoxButton.OK, MessageBoxImage.Information);
-            FooterStatusText.Text = "Diagnostic archive saved locally. Attach the ZIP to your support reply.";
+            await Task.Run(() => WriteArchive(outputPath, report));
+            FooterStatusText.Text = $"Diagnostic archive saved locally to {outputPath}. Attach it to your support reply if you need help.";
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"The report could not be saved.\n\n{ex.GetType().Name}: {ex.Message}", "Save failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Show(this, $"The report could not be saved.\n\n{ex.GetType().Name}: {ex.Message}", "Save failed", MessageBoxButton.OK, MessageBoxImage.Error);
             FooterStatusText.Text = $"Report save failed: {ex.Message}";
         }
     }
@@ -1640,7 +2560,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             CreatedUtc = DateTime.UtcNow,
             Tool = new ToolInfo
             {
-                Name = "Kontrol Device Inspector",
+                Name = "Input Device Inspector",
                 Version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "unknown",
                 Runtime = RuntimeInformation.FrameworkDescription,
                 OperatingSystem = RuntimeInformation.OSDescription,
@@ -1656,6 +2576,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             ForceFeedbackState = forceFeedbackState,
             ForceFeedbackStateError = forceFeedbackStateError,
             Notes = [
+                capture?.CoverageSummary ?? BuildCoverageSummary(),
+                capture?.CoverageComplete == true
+                    ? "Coverage is marked confirmed because every control in the selected matched profile, user-declared inventory, or tour-discovered inventory confirmed by the user was verified. This claim covers that checklist only."
+                    : "Full physical coverage is unconfirmed. A list of observed API inputs cannot prove that every physical button, axis, knob, hat, or selector was exercised.",
                 "Collection is local. A temporary DirectInput event buffer is set on this application's device instance only; it is not saved as device configuration and no data is uploaded.",
                 "Instance-specific suffixes in Windows HID PnP device paths are redacted.",
                 "The report inventories all attached DirectInput device classes and records device properties, capabilities, object properties, supported force-feedback effects, and available joystick-state fields.",
@@ -1663,7 +2587,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 "Keyboard and pointer devices are inventoried only; their input is not recorded.",
                 "Parsed HID report capability summaries are included. Individual HID input report bytes and the raw HID report descriptor bytes are not captured.",
                 "Button and axis indices reflect the order exposed by the DirectInput object enumeration in this report.",
-                "Axis observations summarize samples from the guided check. They show numeric increase/decrease; physical direction (left/right/up/down) is not inferred without a labeled movement step.",
+                "Axis observations include the DirectInput configured minimum/maximum when available, or Windows.Gaming.Input normalized scale, plus baseline position, sampled minimum/maximum, and range coverage. Centered/bipolar and one-sided/rest classifications are candidates inferred from the starting position and observed sweep; they are inconclusive when the user did not begin at neutral/rest or did not sweep far enough.",
+                "The guided tour asks users to center sticks or leave triggers at rest before recording. Range behavior is inferred from that baseline and the observed travel; it is not a hardware-declared semantic.",
                 device.Provider == "DirectInput"
                     ? "The live sample uses DirectInput's standard joystick state format. Extra/custom DirectInput objects are fully inventoried, but may not have a dedicated value in this standard state structure."
                     : "Windows.Gaming.Input provides a supplemental generic live sample when the selected controller is not represented by the DirectInput live path. It is sampled every 100 ms, so very brief state changes may be missed. The complete DirectInput inventory remains included separately."
@@ -1691,7 +2616,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             ? "timestamp_utc,device_timestamp,sequence,offset,category,object_name,value\r\n"
             : "timestamp_utc,device_timestamp,sequence,offset,category,object_name,value\r\n" + string.Join("\r\n", report.Capture.BufferedEvents.Select(e => $"{Csv(e.TimestampUtc.ToString("O"))},{e.DeviceTimestamp},{e.Sequence},{e.Offset},{Csv(e.ObjectCategory)},{Csv(e.ObjectName)},{e.Value}"));
         WriteEntry(zip, "directinput-buffered-events.csv", bufferedEvents);
-        WriteEntry(zip, "README.txt", "Kontrol Device Inspector diagnostic archive\r\n\r\nStart with diagnostic-report.json for Windows/runtime data, all attached DirectInput device classes, device and object properties, capabilities, force-feedback support, and HID metadata. input-events.csv lists button, axis, and POV changes during the guided check. directinput-buffered-events.csv contains DirectInput's buffered object offset/value events, which can preserve brief presses and extra-object changes between state samples. input-snapshots.jsonl contains periodic DirectInput joystick-state samples. Axis summaries include configured range, baseline position, observed minimum/maximum, observed span midpoint, and observed range coverage.\r\n\r\nKeyboard and pointer devices are inventoried only; their input is not captured. Review this archive before sharing. Device instance-specific suffixes are redacted. The archive is created locally and is never uploaded by this tool. Raw HID descriptor bytes and individual HID input reports are not included.\r\n");
+        WriteEntry(zip, "README.txt", $"Input Device Inspector diagnostic archive\r\n\r\nCoverage: {report.Capture?.CoverageSummary ?? "No guided coverage checklist was recorded."}\r\nCoverage confirmed: {(report.Capture?.CoverageComplete == true ? "yes" : "no")}\r\n\r\nStart with diagnostic-report.json for Windows/runtime data, all attached DirectInput device classes, device and object properties, capabilities, force-feedback support, HID metadata, and the per-control guided coverage checklist with evidence and mappings. input-events.csv lists button, axis, and POV changes during the guided check. directinput-buffered-events.csv contains DirectInput's buffered object offset/value events, which can preserve brief presses and extra-object changes between state samples. input-snapshots.jsonl contains periodic DirectInput joystick-state samples. Axis summaries include configured range, baseline position, observed minimum/maximum, observed span midpoint, and observed range coverage.\r\n\r\nKeyboard and pointer devices are inventoried only; their input is not captured. Review this archive before sharing. Device instance-specific suffixes are redacted. The archive is created locally and is never uploaded by this tool. Raw HID descriptor bytes and individual HID input reports are not included.\r\n");
     }
 
     private static readonly JsonSerializerOptions ReportJsonOptions = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -1719,6 +2644,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private sealed record OpenedDeviceSession(DirectInput? DirectInput, Joystick? Joystick, RawGameController? RawGameController, InputSnapshot? Snapshot);
     private sealed record PollResult(InputSnapshot Snapshot, JoystickUpdate[] BufferedUpdates, string? BufferedError);
 }
+
+internal sealed record AxisRangeAssessment(string Classification, double? NeutralPositionPercent, string Description);
 
 public sealed class DeviceEntry
 {
@@ -1778,6 +2705,7 @@ public sealed class AxisMonitorViewModel(string key, string name, string semanti
     public string Name { get; } = name;
     public bool IsSigned { get; } = isSigned;
     public double PositionPercent => _positionPercent;
+    public double PositionPercentFor(int value) => Math.Clamp((value - (double)minimum) * 100d / Math.Max(1, (double)maximum - minimum), 0, 100);
     public double SignedDeflection => (_positionPercent * 2) - 100;
     public string Detail => _detail;
     public string PositionLabel => _positionLabel;
@@ -1788,7 +2716,7 @@ public sealed class AxisMonitorViewModel(string key, string name, string semanti
         if (_hasValue && _rawValue == value) return;
         _hasValue = true;
         _rawValue = value;
-        _positionPercent = Math.Clamp((value - (double)minimum) * 100d / Math.Max(1, (double)maximum - minimum), 0, 100);
+        _positionPercent = PositionPercentFor(value);
         _detail = $"{semanticLabel} · {_rawValue}";
         double roundedDeflection = Math.Round(SignedDeflection);
         _positionLabel = IsSigned
@@ -1912,6 +2840,8 @@ public sealed class PovCompass : FrameworkElement
     }
 }
 
+public sealed record ProfileControlSummary(string Name, string Kind, string Input);
+
 public sealed class ButtonIndicator(int number, string catalogLabel = "") : System.ComponentModel.INotifyPropertyChanged
 {
     private bool _pressed;
@@ -1925,6 +2855,7 @@ public sealed class ButtonIndicator(int number, string catalogLabel = "") : Syst
     private static readonly Brush TextActive = ButtonBrush("#FFF8FAFC");
     private static readonly Brush TextMuted = ButtonBrush("#FF94A3B8");
     public int ButtonIndex => number;
+    public bool IsPressed => _pressed;
     public string Label => number.ToString();
     public string CatalogLabel => _catalogLabel;
     public Brush TileBackground => _pressed ? PressedBackground : _catalogLabel.Length > 0 ? MappedBackground : IdleBackground;
@@ -1949,6 +2880,7 @@ public sealed class ButtonIndicator(int number, string catalogLabel = "") : Syst
     {
         if (_pressed == value) return;
         _pressed = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsPressed)));
         PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Appearance)));
         PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(TileBackground)));
         PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(TileBorder)));
@@ -2107,6 +3039,10 @@ public sealed class CaptureSession
     public List<InputSnapshot> Snapshots { get; } = [];
     public List<DirectInputBufferedEvent> BufferedEvents { get; } = [];
     public List<AxisObservation> AxisSummaries { get; set; } = [];
+    public List<CoverageReportItem> CoverageItems { get; set; } = [];
+    public bool CoverageComplete { get; set; }
+    public string CoverageSummary { get; set; } = "Physical coverage is unconfirmed.";
+    public string CoveragePlanSource { get; set; } = "no-physical-counts-declared";
 }
 
 public sealed class DirectInputBufferedEvent
@@ -2127,11 +3063,15 @@ public sealed class AxisObservation
     public int UsagePage { get; init; }
     public int Usage { get; init; }
     public string? ExpectedDirectInputRange { get; init; }
+    public string RangeSource { get; init; } = "";
     public int? ConfiguredMinimum { get; init; }
     public int? ConfiguredMaximum { get; init; }
     public int SampleCount { get; init; }
     public int BaselineValue { get; init; }
     public double? BaselinePositionPercent { get; init; }
+    public string RangeBehavior { get; init; } = "Inconclusive";
+    public double? NeutralPositionPercent { get; init; }
+    public string RangeAssessment { get; init; } = "";
     public int MinimumObserved { get; init; }
     public int MaximumObserved { get; init; }
     public long ObservedSpanMidpoint { get; init; }

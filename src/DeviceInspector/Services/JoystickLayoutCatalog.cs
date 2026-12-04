@@ -12,6 +12,12 @@ internal static class JoystickLayoutCatalog
 
     public static async Task<JoystickLayoutResult> FindAsync(DeviceEntry device)
     {
+        var customProfile = await CustomDeviceProfileStore.FindAsync(device);
+        if (customProfile is not null)
+            return new(CustomDeviceProfileStore.ToLayout(customProfile), "Local custom profile");
+        if (device.Provider != "DirectInput")
+            return new(null, "No bundled or local profile matches this Windows controller yet.");
+
         var (indexText, indexStatus) = await LoadIndexAsync();
         if (indexText is null) return new(null, indexStatus);
 
@@ -160,6 +166,7 @@ internal static class JoystickLayoutCatalog
             if (key == "id") control.Id = ReadString(value);
             else if (key == "name") control.Name = ReadString(value);
             else if (key == "kind") control.Kind = ReadString(value);
+            else if (key == "parts") control.Parts = Regex.Matches(value, "\\\"([^\\\"]+)\\\"").Select(match => match.Groups[1].Value).ToList();
             else if (key == "at")
             {
                 var nums = Regex.Matches(value, @"-?\d+").Select(m => int.Parse(m.Value, CultureInfo.InvariantCulture)).ToArray();
@@ -225,10 +232,14 @@ internal static class JoystickLayoutCatalog
 
 internal sealed record JoystickLayoutResult(JoystickLayoutProfile? Profile, string Status);
 internal sealed record JoystickLayoutProfile(string Id, string Name, string Brand, string Credit, string? ImagePath,
-    List<JoystickLayoutControl> Controls, string CatalogStatus, int MappedControlCount);
+    List<JoystickLayoutControl> Controls, string CatalogStatus, int MappedControlCount)
+{
+    public bool IsCustom { get; init; }
+    public CustomDeviceProfile? CustomProfile { get; init; }
+}
 internal sealed class JoystickLayoutControl
 {
     public string Id { get; set; } = ""; public string Name { get; set; } = ""; public string Kind { get; set; } = "";
-    public int X { get; set; } public int Y { get; set; } public List<JoystickLayoutInput> Inputs { get; set; } = [];
+    public int X { get; set; } public int Y { get; set; } public int ExpectedPositions { get; set; } public List<string> Parts { get; set; } = []; public List<JoystickLayoutInput> Inputs { get; set; } = [];
 }
 internal sealed record JoystickLayoutInput(string Key, string Value);

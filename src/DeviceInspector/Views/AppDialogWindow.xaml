@@ -1,0 +1,22 @@
+<ui:FluentWindow x:Class="Kontrol.DeviceInspector.AppDialogWindow"
+                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                  Title="Kontrol Device Inspector" Width="520" Height="300"
+                  MinWidth="420" MinHeight="230" MaxWidth="720" MaxHeight="620"
+                  ResizeMode="NoResize" WindowStartupLocation="CenterOwner">
+    <Grid Background="#090C13" Margin="22">
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="34" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <Border Width="24" Height="24" CornerRadius="12" Background="#302D2A67" VerticalAlignment="Top">
+                <TextBlock x:Name="DialogGlyph" Text="i" FontSize="14" FontWeight="Bold" Foreground="#A5B4FC" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock x:Name="DialogTitleText" Grid.Column="1" Text="Notice" FontSize="14" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Top" />
+        </Grid>
+        <ScrollViewer Grid.Row="1" Margin="34,12,0,14" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <TextBlock x:Name="DialogMessageText" Text="Message" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" />
+        </ScrollViewer>
+        <StackPanel x:Name="DialogButtonsPanel" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" />
+    </Grid>
+</ui:FluentWindow>

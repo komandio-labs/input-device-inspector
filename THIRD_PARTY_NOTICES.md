@@ -10,7 +10,7 @@ The Input Device Inspector source code is licensed under the Apache License 2.0 
 - Bundled snapshot: 64 device records and 135 files under `src/DeviceInspector/Assets/DeviceCatalog/`.
 - License notice: [`JoystickGobloon-LICENSE.txt`](src/DeviceInspector/Assets/ReferenceData/JoystickGobloon-LICENSE.txt) (MIT; copyright h0use).
 
-Each profile's credit metadata is retained and shown in the app. It credits 25 VKB-Sim images as used with permission; the other entries credit Logitech (11), Honeycomb Aeronautical (10), VIRPIL Controls (10), or MOZA Racing (8). Those entries identify the credited product-image owners but do not state a separate permission grant. Attribution alone is not proof of permission to redistribute third-party imagery. Confirm those image rights with the upstream project or remove/replace the affected images before publishing a release that includes them.
+Each profile's credit metadata is retained and shown in the app. The catalog credits 25 VKB-Sim images as used with permission; the other entries retain product-image credits to Logitech (11), Honeycomb Aeronautical (10), VIRPIL Controls (10), or MOZA Racing (8). Those per-image records do not contain separate permission wording. The complete catalog snapshot is redistributed from the MIT-licensed upstream repository with its MIT license notice included. Product names and credits do not imply manufacturer approval or endorsement.
 
 ## SDL_GameControllerDB
 

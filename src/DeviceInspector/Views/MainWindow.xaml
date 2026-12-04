@@ -24,7 +24,7 @@
             <ui:TitleBar x:Name="TitleBar" Title="" ShowHelp="False" CloseWindowByDoubleClickOnIcon="True">
                 <ui:TitleBar.Header>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="-5,0,0,0">
-                        <Image Width="34" Height="34" Margin="0,0,9,0" Source="pack://application:,,,/Assets/Branding/applicationIcon.ico" Stretch="Uniform" />
+                        <Image Width="26" Height="26" Margin="0,0,8,0" Source="pack://application:,,,/Assets/Branding/applicationIcon.ico" Stretch="Uniform" />
                         <TextBlock Text="KONTROL - INPUT DEVICE INSPECTOR" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" />
                         <TextBlock x:Name="AppVersionText" Text="v0.1.0" Foreground="{StaticResource InspectorMutedBrush}" FontSize="12" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>

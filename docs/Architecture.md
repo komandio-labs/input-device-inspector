@@ -2,7 +2,7 @@
 
 ## Project structure
 
-`InputDeviceInspector.slnx` is the repository solution. The standalone Windows WPF app lives in `src/DeviceInspector`.
+`src/InputDeviceInspector.slnx` is the solution. The standalone Windows WPF app lives in `src/DeviceInspector`.
 
 - `Views/` contains WPF windows and XAML, including `App.xaml` and the main window.
 - `Models/` contains guided discovery models.
@@ -16,7 +16,7 @@
 Use the .NET 10 SDK on Windows with the Windows desktop targeting pack installed.
 
 ```powershell
-dotnet build InputDeviceInspector.slnx
+dotnet build src/InputDeviceInspector.slnx
 dotnet run --project src/DeviceInspector/DeviceInspector.csproj
 ```
 

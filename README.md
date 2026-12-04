@@ -37,7 +37,7 @@ dotnet run --project src/DeviceInspector/DeviceInspector.csproj
 Or build a Debug executable with:
 
 ```powershell
-dotnet build InputDeviceInspector.slnx
+dotnet build src/InputDeviceInspector.slnx
 ```
 
 The executable is written under `src/DeviceInspector/bin/Debug/net10.0-windows/`.

@@ -7,9 +7,16 @@ namespace Kontrol.DeviceInspector;
 
 internal static class CustomDeviceProfileStore
 {
+    private static readonly string[] LegacyProfileDirectories =
+    [
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kontrol", "DeviceInspector", "Profiles"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kontrol", "device-inspector", "Profiles")
+    ];
     private static readonly string ProfileDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Kontrol", "DeviceInspector", "Profiles");
+        "Kontrol", "device-inspector", "profiles");
+    private static readonly object MigrationLock = new();
+    private static bool _legacyProfilesMigrated;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -19,33 +26,112 @@ internal static class CustomDeviceProfileStore
 
     public static async Task<CustomDeviceProfile?> FindAsync(DeviceEntry device)
     {
+        if (device.MatchedCustomProfile is { } cachedProfile && Matches(cachedProfile, device)) return cachedProfile;
+        MigrateLegacyProfiles();
         if (!Directory.Exists(ProfileDirectory)) return null;
-        string vendorId = device.Provider == "DirectInput" ? device.DirectInputVendorId : device.HardwareVendorId;
-        string productId = device.Provider == "DirectInput" ? device.DirectInputProductId : device.HardwareProductId;
         foreach (string path in Directory.EnumerateFiles(ProfileDirectory, "*.json"))
         {
             try
             {
                 await using var stream = File.OpenRead(path);
                 var profile = await JsonSerializer.DeserializeAsync<CustomDeviceProfile>(stream, JsonOptions);
-                if (profile is null || profile.SchemaVersion != "1" || profile.Controls.Count == 0) continue;
-                if (!profile.Provider.Equals(device.Provider, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!Normalize(profile.MatchedDeviceName).Equals(Normalize(device.Name), StringComparison.OrdinalIgnoreCase)) continue;
-                if (!IdentifiersMatch(profile.VendorId, vendorId) || !IdentifiersMatch(profile.ProductId, productId)) continue;
-                return profile;
+                if (profile is not null && Matches(profile, device)) return profile;
             }
             catch { }
         }
         return null;
     }
 
+    public static async Task ResolveProfilesAsync(IReadOnlyCollection<DeviceEntry> devices)
+    {
+        MigrateLegacyProfiles();
+        if (devices.Count == 0 || !Directory.Exists(ProfileDirectory)) return;
+        foreach (string path in Directory.EnumerateFiles(ProfileDirectory, "*.json"))
+        {
+            CustomDeviceProfile? profile;
+            try
+            {
+                await using var stream = File.OpenRead(path);
+                profile = await JsonSerializer.DeserializeAsync<CustomDeviceProfile>(stream, JsonOptions);
+            }
+            catch { continue; }
+
+            if (profile is null) continue;
+            foreach (DeviceEntry device in devices)
+            {
+                if (device.MatchedCustomProfile is null && Matches(profile, device))
+                {
+                    device.MatchedCustomProfile = profile;
+                    device.CustomProfileName = profile.Name;
+                }
+            }
+        }
+    }
+
+    private static bool Matches(CustomDeviceProfile profile, DeviceEntry device)
+    {
+        if (profile.SchemaVersion != "1" || profile.Controls.Count == 0) return false;
+        if (!profile.Provider.Equals(device.Provider, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!Normalize(profile.MatchedDeviceName).Equals(Normalize(device.Name), StringComparison.OrdinalIgnoreCase)) return false;
+        string vendorId = device.Provider == "DirectInput" ? device.DirectInputVendorId : device.HardwareVendorId;
+        string productId = device.Provider == "DirectInput" ? device.DirectInputProductId : device.HardwareProductId;
+        return IdentifiersMatch(profile.VendorId, vendorId) && IdentifiersMatch(profile.ProductId, productId);
+    }
+
     public static async Task SaveAsync(CustomDeviceProfile profile)
     {
+        MigrateLegacyProfiles();
         Directory.CreateDirectory(ProfileDirectory);
-        string safeId = Regex.Replace(profile.Id, "[^A-Za-z0-9_-]", "_");
-        string path = Path.Combine(ProfileDirectory, safeId + ".json");
+        string path = GetProfileFilePath(profile);
         await using var stream = File.Create(path);
         await JsonSerializer.SerializeAsync(stream, profile, JsonOptions);
+    }
+
+    private static void MigrateLegacyProfiles()
+    {
+        if (_legacyProfilesMigrated) return;
+        lock (MigrationLock)
+        {
+            if (_legacyProfilesMigrated) return;
+            if (LegacyProfileDirectories.Any(Directory.Exists))
+            {
+                Directory.CreateDirectory(ProfileDirectory);
+                foreach (string legacyPath in LegacyProfileDirectories
+                             .Where(Directory.Exists)
+                             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.json")))
+                {
+                    string destinationPath = Path.Combine(ProfileDirectory, Path.GetFileName(legacyPath));
+                    if (!File.Exists(destinationPath)) File.Copy(legacyPath, destinationPath);
+                }
+            }
+            NormalizeProfileFileNames();
+            _legacyProfilesMigrated = true;
+        }
+    }
+
+    private static void NormalizeProfileFileNames()
+    {
+        if (!Directory.Exists(ProfileDirectory)) return;
+        foreach (string existingPath in Directory.EnumerateFiles(ProfileDirectory, "*.json"))
+        {
+            try
+            {
+                var profile = JsonSerializer.Deserialize<CustomDeviceProfile>(File.ReadAllText(existingPath), JsonOptions);
+                if (profile is null || string.IsNullOrWhiteSpace(profile.Id) || string.IsNullOrWhiteSpace(profile.Name)) continue;
+                string desiredPath = GetProfileFilePath(profile);
+                if (!existingPath.Equals(desiredPath, StringComparison.OrdinalIgnoreCase) && !File.Exists(desiredPath))
+                    File.Move(existingPath, desiredPath);
+            }
+            catch { }
+        }
+    }
+
+    private static string GetProfileFilePath(CustomDeviceProfile profile)
+    {
+        string name = Regex.Replace(profile.Name.Trim().ToLowerInvariant(), "[^a-z0-9]+", "_").Trim('_');
+        if (name.Length == 0) name = "profile";
+        string safeId = Regex.Replace(profile.Id, "[^A-Za-z0-9_-]", "_").ToLowerInvariant();
+        return Path.Combine(ProfileDirectory, $"{name}_{safeId}.json");
     }
 
     public static JoystickLayoutProfile ToLayout(CustomDeviceProfile profile)

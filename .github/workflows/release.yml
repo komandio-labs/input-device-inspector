@@ -1,0 +1,86 @@
+name: Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Verify tag points to main
+        shell: pwsh
+        run: |
+          git fetch origin main --no-tags
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch origin/main." }
+          git merge-base --is-ancestor "$env:GITHUB_SHA" "origin/main"
+          if ($LASTEXITCODE -ne 0) { throw "Release tags must point to a commit reachable from main." }
+      - name: Verify tag and project version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$project = Get-Content "src/DeviceInspector/DeviceInspector.csproj" -Raw
+          $versionNode = $project.SelectSingleNode("/Project/PropertyGroup/Version")
+          if ($null -eq $versionNode) { throw "The project Version property is missing." }
+          $version = $versionNode.InnerText.Trim()
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match project version $version (expected v$version)."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Publish self-contained Windows app
+        shell: pwsh
+        run: |
+          dotnet publish src/DeviceInspector/DeviceInspector.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            --output publish/win-x64
+      - name: Package app and offline assets
+        shell: pwsh
+        run: |
+          $archive = "Input-Device-Inspector-v${{ steps.version.outputs.version }}-win-x64.zip"
+          Compress-Archive -Path "publish/win-x64/*" -DestinationPath $archive -CompressionLevel Optimal
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+        id: package
+      - name: Read release notes from changelog
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $lines = Get-Content CHANGELOG.md
+          $start = -1
+          for ($index = 0; $index -lt $lines.Count; $index++) {
+            if ($lines[$index] -match "^## \[$([regex]::Escape($version))\](?:\s|$)") { $start = $index; break }
+          }
+          if ($start -lt 0) { throw "CHANGELOG.md has no release entry for $version." }
+          $end = $lines.Count
+          for ($index = $start + 1; $index -lt $lines.Count; $index++) {
+            if ($lines[$index] -match '^## \[') { $end = $index; break }
+          }
+          if ($end -le $start + 1) { throw "The changelog release entry for $version has no notes." }
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $lines[($start + 1)..($end - 1)] | Set-Content -LiteralPath $notesPath -Encoding utf8NoBOM
+          "notes_path=$notesPath" >> $env:GITHUB_OUTPUT
+        id: notes
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" `
+            "${{ steps.package.outputs.archive }}" `
+            --title "Input Device Inspector v${{ steps.version.outputs.version }}" `
+            --notes-file "${{ steps.notes.outputs.notes_path }}"

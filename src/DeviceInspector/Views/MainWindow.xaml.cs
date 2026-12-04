@@ -33,6 +33,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private readonly ObservableCollection<DeviceEntry> _devices = [];
     private readonly ObservableCollection<ButtonIndicator> _buttonIndicators = [];
     private readonly ObservableCollection<AxisMonitorViewModel> _axisMonitors = [];
+    private readonly ObservableCollection<AxisPairMonitorViewModel> _axisPairMonitors = [];
     private readonly ObservableCollection<PovMonitorViewModel> _povMonitors = [];
     private readonly ObservableCollection<ProfileControlSummary> _profileControlSummaries = [];
     private readonly ObservableCollection<GuidedCoverageItem> _guidedCoverageItems = [];
@@ -55,6 +56,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private bool _isRefreshing;
     private bool _rescanAfterCurrent;
     private bool _deviceNotificationsAvailable;
+    private bool _hasCompletedDeviceScan;
     private bool _bufferReadErrorReported;
     private bool _creatingCustomProfile;
     private PhysicalInventory? _physicalInventory;
@@ -75,11 +77,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     public MainWindow()
     {
         InitializeComponent();
-        AppVersionText.Text = $"v{GetType().Assembly.GetName().Version?.ToString(3) ?? "1.0.0"}";
+        AppVersionText.Text = $"v{GetType().Assembly.GetName().Version?.ToString(3) ?? "0.1.0"}";
         _reportOutputPath = GetReportOutputPath(Environment.GetCommandLineArgs());
         DeviceList.ItemsSource = _devices;
         ButtonGrid.ItemsSource = _buttonIndicators;
         AxisMonitorList.ItemsSource = _axisMonitors;
+        GimbalMonitorList.ItemsSource = _axisPairMonitors;
         PovMonitorList.ItemsSource = _povMonitors;
         CustomProfileControlsList.ItemsSource = _profileControlSummaries;
         GuidedCoverageList.ItemsSource = _guidedCoverageItems;
@@ -188,6 +191,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
         _isRefreshing = true;
+        DeviceEntry? selectionBeforeScan = _selectedDevice;
+        bool isInitialScan = !_hasCompletedDeviceScan;
         _deviceChangeDebounceTimer.Stop();
         int selectionVersion = Volatile.Read(ref _selectionVersion);
         DateTime scanIndicatorStartedUtc = DateTime.UtcNow;
@@ -211,16 +216,39 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 }
                 finally { Thread.CurrentThread.Priority = originalPriority; }
             });
+            ReportBackgroundActivity("Matching saved local profiles…");
+            await Task.Run(() => CustomDeviceProfileStore.ResolveProfilesAsync(result.Devices));
             ReportBackgroundActivity("Updating controller list…");
             _directInputInventory = result.DirectInputDevices;
             _devices.Clear();
             foreach (var device in result.Devices) _devices.Add(device);
             DeviceCountText.Text = _devices.Count == 0 ? "0 found" : $"{_devices.Count} found";
+            DeviceEntry? restoredSelection = selectionBeforeScan is null
+                ? null
+                : _devices.FirstOrDefault(device => SameDeviceIdentity(selectionBeforeScan, device));
+            _hasCompletedDeviceScan = true;
             FooterStatusText.Text = result.Errors.Count == 0
                 ? $"Scan finished at {DateTime.Now:T}. Select a controller to see its live state."
                 : $"Scan finished with {result.Errors.Count} collection warning(s). See technical details.";
-            if (_devices.Count > 0) DeviceList.SelectedIndex = 0;
-            else await ClearDeviceViewAsync();
+            if (restoredSelection is not null)
+            {
+                DeviceList.SelectedItem = restoredSelection;
+            }
+            else if (selectionBeforeScan is not null)
+            {
+                DeviceList.SelectedIndex = -1;
+                await ClearDeviceViewAsync();
+                FooterStatusText.Text = $"{selectionBeforeScan.DisplayName} disconnected. Select a connected controller to continue.";
+            }
+            else if (isInitialScan && _devices.Count > 0)
+            {
+                DeviceList.SelectedIndex = 0;
+            }
+            else if (_devices.Count == 0)
+            {
+                DeviceList.SelectedIndex = -1;
+                await ClearDeviceViewAsync();
+            }
             await SaveAutomaticReportIfRequestedAsync();
         }
         catch (Exception ex)
@@ -257,6 +285,34 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             PollingStatusText.Text = "●  60 HZ · RUNNING";
             PollingStatusText.ToolTip = "Live input sampling continues at approximately 60 Hz while this device is selected, including when the window is unfocused. Samples stay local and are saved only if you export a diagnostic report.";
         }
+    }
+
+    private static bool SameDeviceIdentity(DeviceEntry first, DeviceEntry second)
+    {
+        if (!first.Provider.Equals(second.Provider, StringComparison.OrdinalIgnoreCase)) return false;
+        return first.Provider == "Windows.Gaming.Input"
+            ? first.RawGameControllerId.Equals(second.RawGameControllerId, StringComparison.OrdinalIgnoreCase)
+            : first.InstanceGuid.Equals(second.InstanceGuid, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsDirectInputDeviceLost(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+            if (current.HResult == unchecked((int)0x8007001E) ||
+                current.Message.Contains("DIERR_INPUTLOST", StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
+
+    private async Task HandleDisconnectedDeviceAsync(DeviceEntry device)
+    {
+        if (!ReferenceEquals(_selectedDevice, device)) return;
+        _pollTimer.Stop();
+        DeviceList.SelectedIndex = -1;
+        await ClearDeviceViewAsync();
+        FooterStatusText.Text = $"{device.DisplayName} disconnected. Select a connected controller to continue.";
+        _deviceChangeDebounceTimer.Stop();
+        _deviceChangeDebounceTimer.Start();
     }
 
     private void BeginBackgroundActivity(string status)
@@ -788,6 +844,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             if (selectionVersion != Volatile.Read(ref _selectionVersion)) return;
             await DisposeSelectedDeviceAsync();
+            if (IsDirectInputDeviceLost(ex))
+            {
+                entry.EnumerationErrors = entry.EnumerationErrors.Append($"Controller disconnected while opening the live session: {ex.GetType().Name}: {ex.Message}").ToList();
+                await HandleDisconnectedDeviceAsync(entry);
+                return;
+            }
             StartCaptureButton.IsEnabled = false;
             FooterStatusText.Text = $"Device is listed, but live polling failed: {ex.Message}";
             entry.EnumerationErrors = entry.EnumerationErrors.Append($"Live {entry.Provider} acquisition failed for {entry.Name}: {ex.GetType().Name}: {ex.Message}").ToList();
@@ -852,15 +914,17 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (session.Joystick is not null)
         {
             try { session.Joystick.Unacquire(); } catch { }
-            session.Joystick.Dispose();
+            try { session.Joystick.Dispose(); } catch { }
         }
-        session.DirectInput?.Dispose();
+        try { session.DirectInput?.Dispose(); } catch { }
     }
 
     private void DisplayDevice(DeviceEntry entry)
     {
-        SelectedDeviceName.Text = entry.Name;
-        SelectedDeviceSubtitle.Text = entry.Provider == "Windows.Gaming.Input"
+        SelectedDeviceName.Text = entry.DisplayName;
+        SelectedDeviceSubtitle.Text = entry.CustomProfileName is not null
+            ? $"Windows name: {entry.Name} · {entry.ApiLabel}"
+            : entry.Provider == "Windows.Gaming.Input"
             ? $"Windows.Gaming.Input · VID {entry.HardwareVendorId} · PID {entry.HardwareProductId}"
             : $"DirectInput instance {entry.InstanceGuid} · product {entry.ProductGuid}";
         AxisCountHeading.Text = entry.Provider == "DirectInput" ? "DIRECTINPUT AXES" : "WINDOWS AXES";
@@ -915,8 +979,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (previous is not null) await Task.Run(() => DisposeDeviceSession(previous));
         }
         finally { _deviceIoGate.Release(); }
-        SelectedDeviceName.Text = "No DirectInput controller found";
-        SelectedDeviceSubtitle.Text = "Connect a controller; it will appear automatically.";
+        SelectedDeviceName.Text = "No controller selected";
+        SelectedDeviceSubtitle.Text = "Select a connected controller to inspect it.";
         AxisCountText.Text = ButtonCountText.Text = HatCountText.Text = "—";
         HeldCountText.Text = "No device selected";
         StartCaptureButton.IsEnabled = SaveReportButton.IsEnabled = false;
@@ -927,21 +991,23 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ResetProfileView("Select a controller to look for a model profile.");
         TechnicalDetailsText.Text = "No device selected.";
         _axisMonitors.Clear();
+        _axisPairMonitors.Clear();
         _povMonitors.Clear();
         _povMonitorKind = null;
-        Canvas.SetLeft(GimbalDot, 57.5);
-        Canvas.SetTop(GimbalDot, 57.5);
     }
 
     private void BuildLiveMonitorRows(DeviceEntry entry)
     {
         _axisMonitors.Clear();
+        _axisPairMonitors.Clear();
         _povMonitors.Clear();
         _povMonitorKind = entry.Provider == "DirectInput" ? "POV" : "Switch";
         var axisObjects = entry.Objects.Where(item => item.InputCategory == "Axis" && item.StateValueKey is not null)
             .GroupBy(item => item.StateValueKey!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-        var keys = _lastSnapshot?.Axes.Keys.ToList() ?? axisObjects.Keys.ToList();
+        var keys = entry.Provider == "DirectInput" && axisObjects.Count > 0
+            ? axisObjects.Keys.ToList()
+            : _lastSnapshot?.Axes.Keys.ToList() ?? axisObjects.Keys.ToList();
         foreach (string key in keys)
         {
             axisObjects.TryGetValue(key, out var axisObject);
@@ -955,9 +1021,31 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 string.IsNullOrWhiteSpace(catalogName) ? $"{entry.Provider} state" : $"Catalog: {catalogName}",
                 min, max, IsSignedAxis(key)));
         }
+        var monitorsByKey = _axisMonitors.ToDictionary(monitor => monitor.Key, StringComparer.OrdinalIgnoreCase);
+        foreach (var (xKey, yKey) in AxisPairsFor(entry, keys))
+            if (monitorsByKey.TryGetValue(xKey, out var xAxis) && monitorsByKey.TryGetValue(yKey, out var yAxis))
+                _axisPairMonitors.Add(new AxisPairMonitorViewModel(xKey, yKey, xAxis, yAxis));
         foreach (var pov in _lastSnapshot?.Pov ?? [])
             _povMonitors.Add(new PovMonitorViewModel(pov.Index, pov.RawValue, pov.Direction, entry.Provider == "DirectInput" ? "POV" : "Switch"));
-        UpdateGimbalDot(_lastSnapshot);
+        foreach (var pair in _axisPairMonitors) pair.Update();
+    }
+
+    private static IEnumerable<(string XKey, string YKey)> AxisPairsFor(DeviceEntry entry, IReadOnlyCollection<string> keys)
+    {
+        var available = new HashSet<string>(keys, StringComparer.OrdinalIgnoreCase);
+        if (entry.Provider == "DirectInput")
+        {
+            if (available.Contains("X") && available.Contains("Y")) yield return ("X", "Y");
+            if (available.Contains("RotationX") && available.Contains("RotationY")) yield return ("RotationX", "RotationY");
+            yield break;
+        }
+
+        string[] orderedAxes = keys
+            .Where(key => key.StartsWith("Axis", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(key => int.TryParse(key.AsSpan(4), out int index) ? index : int.MaxValue)
+            .ToArray();
+        for (int index = 0; index + 1 < orderedAxes.Length; index += 2)
+            yield return (orderedAxes[index], orderedAxes[index + 1]);
     }
 
     private string? FindCatalogAxisLabel(string key)
@@ -990,6 +1078,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             var result = await Task.Run(() => JoystickLayoutCatalog.FindAsync(entry));
             if (!ReferenceEquals(_selectedDevice, entry)) return;
+            entry.CustomProfileName = result.Profile?.IsCustom == true ? result.Profile.Name : null;
+            DeviceList.Items.Refresh();
+            SelectedDeviceName.Text = entry.DisplayName;
+            if (entry.CustomProfileName is not null)
+                SelectedDeviceSubtitle.Text = $"Windows name: {entry.Name} · {entry.ApiLabel}";
             _joystickLayoutProfile = result.Profile;
             _activeCustomProfile = result.Profile?.CustomProfile;
             GuidedTourTitle.Text = result.Profile is null
@@ -2070,6 +2163,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         var rawController = _rawGameController;
         if (selected is null || (joystick is null && rawController is null)) return;
         if (!await _deviceIoGate.WaitAsync(0)) return;
+        bool deviceWasLost = false;
         try
         {
             var result = await Task.Run(() =>
@@ -2107,12 +2201,20 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         catch (Exception ex)
         {
             if (!ReferenceEquals(selected, _selectedDevice)) return;
-            FooterStatusText.Text = $"Input polling error: {ex.GetType().Name}: {ex.Message}. Reselect the controller after it reconnects.";
             selected.EnumerationErrors = selected.EnumerationErrors.Append($"Live input polling failed: {ex.GetType().Name}: {ex.Message}").ToList();
-            StopCapture();
             _pollTimer.Stop();
+            if (IsDirectInputDeviceLost(ex))
+            {
+                deviceWasLost = true;
+            }
+            else
+            {
+                FooterStatusText.Text = $"Input polling error: {ex.GetType().Name}: {ex.Message}. Reselect the controller after it reconnects.";
+                StopCapture();
+            }
         }
         finally { _deviceIoGate.Release(); }
+        if (deviceWasLost) await HandleDisconnectedDeviceAsync(selected);
     }
 
     private static bool InputStatesEqual(InputSnapshot? previous, InputSnapshot current) =>
@@ -2212,6 +2314,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (HeldCountText.Text != heldText) HeldCountText.Text = heldText;
         foreach (var axis in _axisMonitors)
             if (snapshot.Axes.TryGetValue(axis.Key, out int value)) axis.Update(value);
+        foreach (var pair in _axisPairMonitors) pair.Update();
         string switchKind = snapshot.InputProvider == "DirectInput" ? "POV" : "Switch";
         if (_povMonitors.Count != snapshot.Pov.Length || _povMonitorKind != switchKind)
         {
@@ -2225,7 +2328,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             for (int i = 0; i < snapshot.Pov.Length; i++)
                 _povMonitors[i].Update(snapshot.Pov[i].RawValue, snapshot.Pov[i].Direction);
         }
-        UpdateGimbalDot(snapshot);
         UpdateLayoutMarkers(snapshot);
         if (_capture is not null)
         {
@@ -2235,17 +2337,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             CaptureStatusText.Text = $"Recording · {_capture.Snapshots.Count} samples · {_capture.Events.Count} changes";
             EventCountText.Text = $"{_capture.Events.Count} captured";
         }
-    }
-
-    private void UpdateGimbalDot(InputSnapshot? snapshot)
-    {
-        if (snapshot is null) return;
-        double x = _axisMonitors.FirstOrDefault(axis => axis.Key.Equals("X", StringComparison.OrdinalIgnoreCase))?.SignedDeflection ?? 0;
-        double y = _axisMonitors.FirstOrDefault(axis => axis.Key.Equals("Y", StringComparison.OrdinalIgnoreCase))?.SignedDeflection ?? 0;
-        double left = 62 + Math.Clamp(x, -100, 100) * 0.44 - 4.5;
-        double top = 62 - Math.Clamp(y, -100, 100) * 0.44 - 4.5;
-        if (Math.Abs(Canvas.GetLeft(GimbalDot) - left) > 0.01) Canvas.SetLeft(GimbalDot, left);
-        if (Math.Abs(Canvas.GetTop(GimbalDot) - top) > 0.01) Canvas.SetTop(GimbalDot, top);
     }
 
     private void StartCaptureButton_Click(object sender, RoutedEventArgs e)
@@ -2653,6 +2744,14 @@ public sealed class DeviceEntry
     [JsonIgnore]
     public string RawGameControllerId { get; init; } = "";
     public string Name { get; init; } = "";
+    [JsonIgnore]
+    public string? CustomProfileName { get; set; }
+    [JsonIgnore]
+    internal CustomDeviceProfile? MatchedCustomProfile { get; set; }
+    [JsonIgnore]
+    public string DisplayName => string.IsNullOrWhiteSpace(CustomProfileName) ? Name : CustomProfileName;
+    [JsonIgnore]
+    public string DisplayDetails => string.IsNullOrWhiteSpace(CustomProfileName) ? ApiLabel : $"{Name} · {ApiLabel}";
     public string ApiLabel { get; init; } = "";
     public string InstanceGuid { get; init; } = "";
     public string ProductGuid { get; init; } = "";
@@ -2727,6 +2826,54 @@ public sealed class AxisMonitorViewModel(string key, string name, string semanti
         PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Detail)));
         PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(PositionLabel)));
     }
+}
+
+public sealed class AxisPairMonitorViewModel : System.ComponentModel.INotifyPropertyChanged
+{
+    private readonly AxisMonitorViewModel _xAxis;
+    private readonly AxisMonitorViewModel _yAxis;
+    private double _dotLeft = 51.5;
+    private double _dotTop = 51.5;
+
+    public AxisPairMonitorViewModel(string xKey, string yKey, AxisMonitorViewModel xAxis, AxisMonitorViewModel yAxis)
+    {
+        _xAxis = xAxis;
+        _yAxis = yAxis;
+        XLabel = ShortLabel(xKey);
+        YLabel = ShortLabel(yKey);
+        Name = $"{XLabel} / {YLabel}";
+    }
+
+    public string Name { get; }
+    public string XLabel { get; }
+    public string YLabel { get; }
+    public double DotLeft => _dotLeft;
+    public double DotTop => _dotTop;
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    public void Update()
+    {
+        double left = 56 + Math.Clamp(_xAxis.SignedDeflection, -100, 100) * 0.42 - 4.5;
+        double top = 56 - Math.Clamp(_yAxis.SignedDeflection, -100, 100) * 0.42 - 4.5;
+        if (Math.Abs(_dotLeft - left) > 0.01)
+        {
+            _dotLeft = left;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(DotLeft)));
+        }
+        if (Math.Abs(_dotTop - top) > 0.01)
+        {
+            _dotTop = top;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(DotTop)));
+        }
+    }
+
+    private static string ShortLabel(string key) => key switch
+    {
+        "RotationX" => "RX",
+        "RotationY" => "RY",
+        _ when key.StartsWith("Axis", StringComparison.OrdinalIgnoreCase) => key[4..],
+        _ => key
+    };
 }
 
 public sealed class PovMonitorViewModel(int index, int rawValue, string direction, string kind = "POV") : System.ComponentModel.INotifyPropertyChanged

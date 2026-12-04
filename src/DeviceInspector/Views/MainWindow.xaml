@@ -25,8 +25,8 @@
                 <ui:TitleBar.Header>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="-5,0,0,0">
                         <Image Width="34" Height="34" Margin="0,0,9,0" Source="pack://application:,,,/Assets/Branding/applicationIcon.ico" Stretch="Uniform" />
-                        <TextBlock Text="INPUT DEVICE INSPECTOR" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
-                        <TextBlock x:Name="AppVersionText" Text="v1.0.0" Foreground="{StaticResource InspectorMutedBrush}" FontSize="10" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Text="KONTROL - INPUT DEVICE INSPECTOR" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
+                        <TextBlock x:Name="AppVersionText" Text="v0.1.0" Foreground="{StaticResource InspectorMutedBrush}" FontSize="10" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                 </ui:TitleBar.Header>
                 <ui:TitleBar.TrailingContent>
@@ -64,8 +64,8 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Margin="3">
-                                    <TextBlock Text="{Binding Name}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource InspectorTextBrush}" TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding ApiLabel}" FontSize="9" FontFamily="{StaticResource KontrolInspectorCodeFont}" Foreground="{StaticResource InspectorMutedBrush}" Margin="0,5,0,0" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource InspectorTextBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding DisplayDetails}" FontSize="9" FontFamily="{StaticResource KontrolInspectorCodeFont}" Foreground="{StaticResource InspectorMutedBrush}" Margin="0,5,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -124,9 +124,27 @@
                                             <Border Grid.Row="1" Background="#080B12" BorderBrush="{StaticResource InspectorBorderSoftBrush}" BorderThickness="1" CornerRadius="8" Padding="10" MinHeight="310">
                                                 <Grid>
                                                     <TextBlock x:Name="DeviceProfileFallback" Text="No model picture matched. The live inventory and guided input check are still available." TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource InspectorMutedBrush}" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="330" />
-                                                    <ScrollViewer x:Name="CustomProfileControlsViewport" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="310" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                        <ItemsControl x:Name="CustomProfileControlsList" MinWidth="260" MaxWidth="430">
-                                                            <ItemsControl.ItemTemplate><DataTemplate><Border Background="#CC111827" BorderBrush="{StaticResource InspectorBorderSoftBrush}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,2"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><StackPanel><TextBlock Text="{Binding Name}" FontSize="10" FontWeight="SemiBold" /><TextBlock Text="{Binding Input}" FontSize="8" Foreground="{StaticResource InspectorMutedBrush}" FontFamily="{StaticResource KontrolInspectorCodeFont}" Margin="0,3,0,0" /></StackPanel><TextBlock Grid.Column="1" Text="{Binding Kind}" VerticalAlignment="Center" FontSize="8" Foreground="{StaticResource InspectorAccentLightBrush}" Margin="10,0,0,0" /></Grid></Border></DataTemplate></ItemsControl.ItemTemplate>
+                                                    <ScrollViewer x:Name="CustomProfileControlsViewport" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="310" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                                                        <ItemsControl x:Name="CustomProfileControlsList" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                                            <ItemsControl.ItemContainerStyle>
+                                                                <Style TargetType="ContentPresenter">
+                                                                    <Setter Property="HorizontalAlignment" Value="Stretch" />
+                                                                </Style>
+                                                            </ItemsControl.ItemContainerStyle>
+                                                            <ItemsControl.ItemTemplate><DataTemplate>
+                                                                <Border Background="#CC111827" BorderBrush="{StaticResource InspectorBorderSoftBrush}" BorderThickness="1" CornerRadius="7" Padding="11,8" Margin="0,3" HorizontalAlignment="Stretch">
+                                                                    <Grid>
+                                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                                        <StackPanel VerticalAlignment="Center" MinWidth="0">
+                                                                            <TextBlock Text="{Binding Name}" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                                            <TextBlock Text="{Binding Input}" FontSize="9" Foreground="{StaticResource InspectorMutedBrush}" FontFamily="{StaticResource KontrolInspectorCodeFont}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+                                                                        </StackPanel>
+                                                                        <Border Grid.Column="1" Background="#302D2A67" BorderBrush="#555E5CE6" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="12,0,0,0" VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding Kind}" FontSize="8" FontWeight="Bold" Foreground="{StaticResource InspectorAccentLightBrush}" VerticalAlignment="Center" />
+                                                                        </Border>
+                                                                    </Grid>
+                                                                </Border>
+                                                            </DataTemplate></ItemsControl.ItemTemplate>
                                                         </ItemsControl>
                                                     </ScrollViewer>
                                                     <Grid x:Name="DeviceProfileViewport" ClipToBounds="True" Visibility="Collapsed">
@@ -152,15 +170,25 @@
                                             </Grid>
                                             <Grid Grid.Row="1" Margin="0,0,0,12">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="124" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                                <Canvas x:Name="GimbalRadar" Width="124" Height="124" HorizontalAlignment="Center" VerticalAlignment="Center" ClipToBounds="True">
-                                                    <Ellipse Width="104" Height="104" Canvas.Left="10" Canvas.Top="10" Fill="#A60F172A" Stroke="#334155" StrokeThickness="1" />
-                                                    <Ellipse Width="54" Height="54" Canvas.Left="35" Canvas.Top="35" Fill="Transparent" Stroke="#263149" StrokeThickness="1" StrokeDashArray="2,3" />
-                                                    <Line X1="10" Y1="62" X2="114" Y2="62" Stroke="#263149" StrokeThickness="1" />
-                                                    <Line X1="62" Y1="10" X2="62" Y2="114" Stroke="#263149" StrokeThickness="1" />
-                                                    <TextBlock Text="X" Canvas.Left="112" Canvas.Top="54" FontFamily="{StaticResource KontrolInspectorCodeFont}" FontSize="8" Foreground="{StaticResource InspectorMutedBrush}" />
-                                                    <TextBlock Text="Y" Canvas.Left="58" Canvas.Top="0" FontFamily="{StaticResource KontrolInspectorCodeFont}" FontSize="8" Foreground="{StaticResource InspectorMutedBrush}" />
-                                                    <Ellipse x:Name="GimbalDot" Width="9" Height="9" Canvas.Left="57.5" Canvas.Top="57.5" Fill="{StaticResource InspectorAccentBrush}" Stroke="#C7D2FE" StrokeThickness="1.5" />
-                                                </Canvas>
+                                                <ItemsControl Grid.Column="0" x:Name="GimbalMonitorList" VerticalAlignment="Center">
+                                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <StackPanel Width="124" Margin="0,3,0,7">
+                                                                <TextBlock Text="{Binding Name}" FontSize="8" FontWeight="SemiBold" Foreground="#CBD5E1" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                                <Canvas Width="112" Height="112" HorizontalAlignment="Center" ClipToBounds="True">
+                                                                    <Ellipse Width="94" Height="94" Canvas.Left="9" Canvas.Top="9" Fill="#A60F172A" Stroke="#334155" StrokeThickness="1" />
+                                                                    <Ellipse Width="48" Height="48" Canvas.Left="32" Canvas.Top="32" Fill="Transparent" Stroke="#263149" StrokeThickness="1" StrokeDashArray="2,3" />
+                                                                    <Line X1="9" Y1="56" X2="103" Y2="56" Stroke="#263149" StrokeThickness="1" />
+                                                                    <Line X1="56" Y1="9" X2="56" Y2="103" Stroke="#263149" StrokeThickness="1" />
+                                                                    <TextBlock Text="{Binding XLabel}" Canvas.Left="88" Canvas.Top="48" FontFamily="{StaticResource KontrolInspectorCodeFont}" FontSize="7" Foreground="{StaticResource InspectorMutedBrush}" />
+                                                                    <TextBlock Text="{Binding YLabel}" Canvas.Left="51" Canvas.Top="0" FontFamily="{StaticResource KontrolInspectorCodeFont}" FontSize="7" Foreground="{StaticResource InspectorMutedBrush}" />
+                                                                    <Ellipse Width="9" Height="9" Canvas.Left="{Binding DotLeft}" Canvas.Top="{Binding DotTop}" Fill="{StaticResource InspectorAccentBrush}" Stroke="#C7D2FE" StrokeThickness="1.5" />
+                                                                </Canvas>
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
                                                 <ItemsControl Grid.Column="1" x:Name="AxisMonitorList" VerticalAlignment="Center" Margin="12,0,0,0">
                                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                                     <ItemsControl.ItemTemplate>

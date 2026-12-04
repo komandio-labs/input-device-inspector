@@ -18,7 +18,7 @@ When no bundled or local profile matches, select **Create profile**. Counts are 
 
 The guided tour presents observed inputs and evidence. Press and release each button, move each analog control from neutral/rest to both ends and back, and visit every hat position. New mappings appear in the checklist. In discovery mode, finish every listed mapping and select **Finish control discovery** to review and confirm the detected totals. Stop and resume without losing the checklist. Select **Save profile draft** to name and review the controls. You can save an incomplete profile, but its gaps and coverage status remain explicit.
 
-Saving creates a version 1 JSON profile in `%LOCALAPPDATA%\Kontrol\DeviceInspector\Profiles`; it is used locally on later scans and never sent over the network. A matched custom profile is shown in the Overview and its mapped inputs replace the generic button matrix. Use **Export support** to create a `.kprofile` package with the custom profile, per-control evidence, and diagnostic report. Review the package and share it yourself; the app does not upload it.
+Saving creates a version 1 JSON profile in `%LOCALAPPDATA%\Kontrol\device-inspector\profiles`; it is used locally on later scans and never sent over the network. A matched custom profile is shown in the Overview and its mapped inputs replace the generic button matrix. Use **Export support** to create a `.kprofile` package with the custom profile, per-control evidence, and diagnostic report. Review the package and share it yourself; the app does not upload it.
 
 For a recognized device, select **Start optional verification** to check the controls listed by its matched bundled profile. Leave sticks centered and triggers at rest before recording. The report records each DirectInput axis range when available, starting position, sampled minimum and maximum, coverage percentage, and an evidence-based candidate classification: centered/bipolar, one-sided/rest near minimum or maximum, or inconclusive. Windows.Gaming.Input axes use its normalized 0–1 scale. These classifications are estimates from the starting position and observed sweep, not hardware-declared semantics. The tour is optional and does not change the joystick or profile.
 
@@ -49,6 +49,10 @@ dotnet run --project src/DeviceInspector/DeviceInspector.csproj -- --report-out 
 ```
 
 The automatic report starts with a baseline snapshot. Complete and stop the guided check to add observed axis ranges and button/hat transitions to that same archive.
+
+## Releases
+
+The app version is set in the project file and mirrored in [CHANGELOG.md](CHANGELOG.md). GitHub Actions builds pull requests and `main`, and publishes a Windows release when an annotated `v*` tag pointing to `main` is pushed. See [the release instructions](docs/RELEASING.md) for the initial `v0.1.0` release and future version tags.
 
 ## Repository layout
 

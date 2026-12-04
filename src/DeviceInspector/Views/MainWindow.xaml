@@ -15,18 +15,17 @@
     </ui:FluentWindow.Resources>
     <Grid Background="{StaticResource InspectorBackgroundBrush}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="58" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="30" />
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0" Background="#090C13" BorderBrush="{StaticResource InspectorBorderSoftBrush}" BorderThickness="0,0,0,1">
-            <ui:TitleBar x:Name="TitleBar" Title="" ShowHelp="False" CloseWindowByDoubleClickOnIcon="True">
+            <ui:TitleBar x:Name="TitleBar" Title="" Icon="{ui:ImageIcon 'pack://application:,,,/Assets/Branding/applicationIcon.ico'}" ShowHelp="False" CloseWindowByDoubleClickOnIcon="True">
                 <ui:TitleBar.Header>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="-5,0,0,0">
-                        <Image Width="26" Height="26" Margin="0,0,8,0" Source="pack://application:,,,/Assets/Branding/applicationIcon.ico" Stretch="Uniform" />
-                        <TextBlock Text="KONTROL - INPUT DEVICE INSPECTOR" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" />
-                        <TextBlock x:Name="AppVersionText" Text="v0.1.0" Foreground="{StaticResource InspectorMutedBrush}" FontSize="12" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Text="KONTROL - INPUT DEVICE INSPECTOR" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBlock x:Name="AppVersionText" Text="v0.1.0" Foreground="{StaticResource InspectorMutedBrush}" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" />
                     </StackPanel>
                 </ui:TitleBar.Header>
                 <ui:TitleBar.TrailingContent>

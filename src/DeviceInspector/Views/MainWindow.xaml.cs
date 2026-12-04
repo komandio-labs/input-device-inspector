@@ -60,6 +60,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private bool _hasCompletedDeviceScan;
     private bool _bufferReadErrorReported;
     private bool _creatingCustomProfile;
+    private bool _suppressAxisInversionPersistence;
     private PhysicalInventory? _physicalInventory;
     private int _coverageEventCursor;
     private int _activeBackgroundOperations;
@@ -120,7 +121,24 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         catch (Exception ex)
         {
+            ApplicationLog.Error("profiles.folder-open-failed", ex);
             AppDialog.Show(this, $"The local profiles folder could not be opened.\n\n{ex.GetType().Name}: {ex.Message}", "Could not open profiles folder", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OpenLogsFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string logDirectory = ApplicationLog.PrepareLogDirectory();
+            var startInfo = new ProcessStartInfo("explorer.exe") { UseShellExecute = true };
+            startInfo.ArgumentList.Add(logDirectory);
+            Process.Start(startInfo);
+        }
+        catch (Exception ex)
+        {
+            ApplicationLog.Error("logs.folder-open-failed", ex);
+            AppDialog.Show(this, $"The diagnostic logs folder could not be opened.\n\n{ex.GetType().Name}: {ex.Message}", "Could not open logs folder", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -215,6 +233,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         bool isInitialScan = !_hasCompletedDeviceScan;
         _deviceChangeDebounceTimer.Stop();
         int selectionVersion = Volatile.Read(ref _selectionVersion);
+        ApplicationLog.Info("device-scan.started", $"initial={isInitialScan}; existingSelection={selectionBeforeScan is not null}");
         BeginBackgroundActivity("Starting device scan…");
         DeviceDetectionStatusText.Text = "PLUG & PLAY · SCANNING DEVICES";
         DeviceCountText.Text = "Scanning…";
@@ -240,6 +259,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             _directInputInventory = result.DirectInputDevices;
             _devices.Clear();
             foreach (var device in result.Devices) _devices.Add(device);
+            ApplicationLog.Info("device-scan.completed", $"devices={result.Devices.Count}; directInput={result.Devices.Count(device => device.Provider == "DirectInput")}; windowsGamingInput={result.Devices.Count(device => device.Provider == "Windows.Gaming.Input")}; warnings={result.Errors.Count}");
+            if (result.Errors.Count > 0) ApplicationLog.Warning("device-scan.collection-warnings", $"count={result.Errors.Count}");
             DeviceCountText.Text = _devices.Count == 0 ? "0 found" : $"{_devices.Count} found";
             DeviceEntry? restoredSelection = selectionBeforeScan is null
                 ? null
@@ -271,6 +292,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         catch (Exception ex)
         {
+            ApplicationLog.Error("device-scan.failed", ex);
             DeviceCountText.Text = "Device scan failed";
             FooterStatusText.Text = $"Could not enumerate devices: {ex.Message}";
             AppDialog.Show(this, $"Input Device Inspector could not enumerate the attached controllers.\n\n{ex.Message}", "Device scan failed", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -886,9 +908,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         catch (Exception ex)
         {
             if (selectionVersion != Volatile.Read(ref _selectionVersion)) return;
+            ApplicationLog.Error("device-session.open-failed", ex, $"provider={entry.Provider}; buttonObjects={entry.ButtonObjectCount}; axisObjects={entry.AxisObjectCount}; povObjects={entry.HatObjectCount}");
             await DisposeSelectedDeviceAsync();
             if (IsDirectInputDeviceLost(ex))
             {
+                ApplicationLog.Warning("device-session.disconnected-during-open", $"provider={entry.Provider}");
                 entry.EnumerationErrors = entry.EnumerationErrors.Append($"Controller disconnected while opening the live session: {ex.GetType().Name}: {ex.Message}").ToList();
                 await HandleDisconnectedDeviceAsync(entry);
                 return;
@@ -1060,9 +1084,18 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             int max = maximum is int configuredMaximum && configuredMaximum > min ? configuredMaximum : 65535;
             string axisName = axisObject is null ? AxisName(key) : DisplayObjectName(axisObject);
             string? catalogName = FindCatalogAxisLabel(key);
-            _axisMonitors.Add(new AxisMonitorViewModel(key, axisName,
+            var monitor = new AxisMonitorViewModel(key, axisName,
                 string.IsNullOrWhiteSpace(catalogName) ? $"{entry.Provider} state" : $"Catalog: {catalogName}",
-                min, max, IsSignedAxis(key)));
+                min, max, IsSignedAxis(key));
+            if (entry.MatchedCustomProfile is { } matchedProfile &&
+                matchedProfile.AxisInversions.TryGetValue(AxisProfileToken(key), out bool isInverted))
+                monitor.IsInverted = isInverted;
+            monitor.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(AxisMonitorViewModel.IsInverted))
+                    AxisInversionChanged(entry, monitor);
+            };
+            _axisMonitors.Add(monitor);
         }
         var monitorsByKey = _axisMonitors.ToDictionary(monitor => monitor.Key, StringComparer.OrdinalIgnoreCase);
         foreach (var (xKey, yKey) in AxisPairsFor(entry, keys))
@@ -1128,6 +1161,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 SelectedDeviceSubtitle.Text = $"Windows name: {entry.Name} · {entry.ApiLabel}";
             _joystickLayoutProfile = result.Profile;
             _activeCustomProfile = result.Profile?.CustomProfile;
+            ApplyAxisInversionSettings(_activeCustomProfile?.AxisInversions);
             GuidedTourTitle.Text = result.Profile is null
                 ? "BUILD A PROFILE FOR THIS DEVICE"
                 : result.Profile.IsCustom ? "CONTINUE YOUR PROFILE TOUR" : "OPTIONAL PROFILE VERIFICATION";
@@ -1206,6 +1240,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         catch (Exception ex)
         {
             if (!ReferenceEquals(_selectedDevice, entry)) return;
+            ApplicationLog.Error("profile.load-failed", ex, $"provider={entry.Provider}");
             _joystickLayoutProfile = null;
             ResetProfileView($"The model catalog could not be read ({ex.GetType().Name}). Live inventory remains available.");
             ApplyRawButtonMatrix(entry);
@@ -1305,6 +1340,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             ExpectedAxes = _physicalInventory?.Axes ?? 0,
             ExpectedHats = _physicalInventory?.Hats ?? 0,
             CoverageSummary = BuildCoverageSummary(),
+            AxisInversions = BuildProfileAxisInversions(_activeCustomProfile),
             Controls = editor.Controls.Select(control => new CustomDeviceControl
             {
                 Name = control.Name.Trim(),
@@ -1337,6 +1373,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         catch (Exception ex)
         {
+            ApplicationLog.Error("profile.save-failed", ex);
             AppDialog.Show(this, $"The profile could not be saved locally.\n\n{ex.GetType().Name}: {ex.Message}", "Profile save failed", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -1409,6 +1446,50 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         "Slider1" => "slider1", "Slider2" => "slider2",
         _ => key.ToLowerInvariant()
     };
+
+    private void ApplyAxisInversionSettings(IReadOnlyDictionary<string, bool>? settings)
+    {
+        _suppressAxisInversionPersistence = true;
+        try
+        {
+            foreach (var axis in _axisMonitors)
+                axis.IsInverted = settings?.GetValueOrDefault(AxisProfileToken(axis.Key)) ?? false;
+        }
+        finally { _suppressAxisInversionPersistence = false; }
+    }
+
+    private Dictionary<string, bool> BuildProfileAxisInversions(CustomDeviceProfile? profile)
+    {
+        var settings = new Dictionary<string, bool>(profile?.AxisInversions ?? [], StringComparer.OrdinalIgnoreCase);
+        foreach (var axis in _axisMonitors)
+            settings[AxisProfileToken(axis.Key)] = axis.IsInverted;
+        return settings;
+    }
+
+    private void AxisInversionChanged(DeviceEntry entry, AxisMonitorViewModel axis)
+    {
+        if (_suppressAxisInversionPersistence || !ReferenceEquals(entry, _selectedDevice) || _activeCustomProfile is not { } profile)
+            return;
+
+        profile.AxisInversions[AxisProfileToken(axis.Key)] = axis.IsInverted;
+        _ = SaveAxisInversionSettingAsync(entry, profile);
+    }
+
+    private async Task SaveAxisInversionSettingAsync(DeviceEntry entry, CustomDeviceProfile profile)
+    {
+        try
+        {
+            await CustomDeviceProfileStore.SaveAsync(profile);
+            if (ReferenceEquals(entry, _selectedDevice) && ReferenceEquals(profile, _activeCustomProfile))
+                FooterStatusText.Text = $"Invert setting saved to local profile “{profile.Name}”.";
+        }
+        catch (Exception ex)
+        {
+            ApplicationLog.Error("profile.axis-inversion.save", ex);
+            if (ReferenceEquals(entry, _selectedDevice))
+                FooterStatusText.Text = $"Axis invert setting could not be saved: {ex.Message}";
+        }
+    }
 
     private void ExportCustomProfileSupportPackage(CustomDeviceProfile profile)
     {
@@ -1627,11 +1708,17 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private static BitmapImage LoadFrozenProfileImage(string imagePath)
     {
+        Stream imageStream = imagePath.StartsWith("DeviceInspector.Assets.DeviceCatalog/", StringComparison.Ordinal)
+            ? typeof(MainWindow).Assembly.GetManifestResourceStream(imagePath) ?? throw new FileNotFoundException("The bundled profile image is missing.")
+            : File.OpenRead(imagePath);
         var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.UriSource = new Uri(imagePath);
-        bitmap.EndInit();
+        using (imageStream)
+        {
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.StreamSource = imageStream;
+            bitmap.EndInit();
+        }
         bitmap.Freeze();
         return bitmap;
     }
@@ -2224,6 +2311,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (result.BufferedError is not null && !_bufferReadErrorReported)
             {
                 _bufferReadErrorReported = true;
+                ApplicationLog.Warning("input-buffer.read-failed", result.BufferedError);
                 selected.EnumerationErrors = selected.EnumerationErrors.Append($"DirectInput buffered input could not be read: {result.BufferedError}").ToList();
             }
             if (_capture is null && InputStatesEqual(_lastSnapshot, result.Snapshot))
@@ -2249,9 +2337,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 // DirectInput reports a device removal as INPUTLOST. This is an expected
                 // unplug path, so clear it silently instead of presenting it as a poll error.
                 deviceWasLost = true;
+                ApplicationLog.Info("device-session.input-lost", "The selected DirectInput device was removed or became unavailable.");
             }
             else
             {
+                ApplicationLog.Error("device-session.poll-failed", ex, $"provider={selected.Provider}");
                 selected.EnumerationErrors = selected.EnumerationErrors.Append($"Live input polling failed: {ex.GetType().Name}: {ex.Message}").ToList();
                 _pollTimer.Stop();
                 FooterStatusText.Text = $"Input polling error: {ex.GetType().Name}: {ex.Message}. Reselect the controller after it reconnects.";
@@ -2683,6 +2773,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         catch (Exception ex)
         {
+            ApplicationLog.Error("report.save-failed", ex);
             AppDialog.Show(this, $"The report could not be saved.\n\n{ex.GetType().Name}: {ex.Message}", "Save failed", MessageBoxButton.OK, MessageBoxImage.Error);
             FooterStatusText.Text = $"Report save failed: {ex.Message}";
         }

@@ -6,10 +6,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>embedded</DebugType>
     <AssemblyName>DeviceInspector</AssemblyName>
     <RootNamespace>Kontrol.DeviceInspector</RootNamespace>
     <Product>Input Device Inspector</Product>
     <AssemblyTitle>Input Device Inspector</AssemblyTitle>
+    <Description>Standalone offline diagnostics for Windows game controllers and joystick profiles.</Description>
+    <Company>Komandio Labs</Company>
+    <Authors>Komandio Labs</Authors>
+    <Copyright>Copyright © 2026 Komandio Labs. All rights reserved.</Copyright>
     <ApplicationIcon>Assets\Branding\applicationIcon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
@@ -22,7 +29,11 @@
     <Page Remove="Views\App.xaml" />
     <Resource Include="Assets\Branding\applicationIcon.ico" />
     <Resource Include="Assets\Fonts\*.otf" />
-    <Content Include="Assets\DeviceCatalog\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="Assets\ReferenceData\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Assets\DeviceCatalog\**\*">
+      <LogicalName>DeviceInspector.Assets.DeviceCatalog/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Assets\ReferenceData\**\*">
+      <LogicalName>DeviceInspector.Assets.ReferenceData/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 </Project>

@@ -10,7 +10,7 @@ The Overview lists the buttons, axes, and POV/hat objects that Windows DirectInp
 
 The layout picture and input labels are reference data. Custom firmware, device modes, and user configuration can change how controls are routed. Markers light up with current input activity; the guided check records catalog-mapped inputs observed during that session. Neither the profile nor an idle DirectInput button slot proves the exact physical controls present on a unit. If no profile matches, the tool falls back to the live Windows inventory.
 
-The separate [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) remains a bundled reference for standard gamepad labels. It is not used to infer joystick physical layouts. Since SDL and DirectInput can enumerate controls in different orders, its labels are also shown as a reference only. Both reference catalogs ship with the app; it makes no internet connections at runtime. See the generated [bundled device reference list](docs/SupportedDevices.md), [third-party notices](THIRD_PARTY_NOTICES.md), and the [reference-data guide](docs/ReferenceData.md) for inventory, licenses, credits, and limitations.
+The separate [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) remains a bundled reference for standard gamepad labels. It is not used to infer joystick physical layouts. Since SDL and DirectInput can enumerate controls in different orders, its labels are also shown as a reference only. Both reference catalogs ship inside the app; it makes no internet connections at runtime. See the generated [bundled device reference list](docs/SupportedDevices.md), [third-party notices](THIRD_PARTY_NOTICES.md), and the [reference-data guide](docs/ReferenceData.md) for inventory, licenses, credits, and limitations.
 
 ## Create a profile for an unsupported device
 
@@ -18,7 +18,7 @@ When no bundled or local profile matches, select **Create profile**. Counts are 
 
 The guided tour presents observed inputs and evidence. Press and release each button, move each analog control from neutral/rest to both ends and back, and visit every hat position. New mappings appear in the checklist. In discovery mode, finish every listed mapping and select **Finish control discovery** to review and confirm the detected totals. Stop and resume without losing the checklist. Select **Save profile draft** to name and review the controls. You can save an incomplete profile, but its gaps and coverage status remain explicit.
 
-Saving creates a version 1 JSON profile in `%LOCALAPPDATA%\Kontrol\device-inspector\profiles`; it is used locally on later scans and never sent over the network. A matched custom profile is shown in the Overview and its mapped inputs replace the generic button matrix. Use **Export support** to create a `.kprofile` package with the custom profile, per-control evidence, and diagnostic report. Review the package and share it yourself; the app does not upload it.
+Saving creates a version 1 JSON profile in `%LOCALAPPDATA%\DeviceInspector\profiles`; it is used locally on later scans and never sent over the network. Per-axis **Invert** choices are saved in custom profiles and restored on later launches. A matched custom profile is shown in the Overview and its mapped inputs replace the generic button matrix. Use **Export support** to create a `.kprofile` package with the custom profile, per-control evidence, and diagnostic report. Review the package and share it yourself; the app does not upload it.
 
 For a recognized device, select **Start optional verification** to check the controls listed by its matched bundled profile. Leave sticks centered and triggers at rest before recording. The report records each DirectInput axis range when available, starting position, sampled minimum and maximum, coverage percentage, and an evidence-based candidate classification: centered/bipolar, one-sided/rest near minimum or maximum, or inconclusive. Windows.Gaming.Input axes use its normalized 0–1 scale. These classifications are estimates from the starting position and observed sweep, not hardware-declared semantics. The tour is optional and does not change the joystick or profile.
 
@@ -52,7 +52,11 @@ The automatic report starts with a baseline snapshot. Complete and stop the guid
 
 ## Releases
 
-The app version is set in the project file and mirrored in [CHANGELOG.md](CHANGELOG.md). GitHub Actions builds pull requests and `main`, and publishes a Windows release when an annotated `v*` tag pointing to `main` is pushed. See [the release instructions](docs/RELEASING.md) for the initial `v0.1.0` release and future version tags.
+The app version is set in the project file and mirrored in [CHANGELOG.md](CHANGELOG.md). GitHub Actions builds pull requests and `main`, and publishes one self-contained Windows x64 executable when an annotated `v*` tag pointing to `main` is pushed. Users download the `.exe` and double-click it without installing the .NET runtime. See [the release instructions](docs/RELEASING.md) for the initial `v0.1.0` release and future version tags.
+
+## Local technical logs
+
+The app stores its local data under `%LOCALAPPDATA%\DeviceInspector`. Rolling diagnostic logs are in the `logs` subfolder; custom profiles are in `profiles`. Select the document icon beside the profile-folder shortcut to open the logs folder. Logs rotate at 2 MB and keep the 10 most recent files. They record startup, device scan, profile, report, and runtime errors, but do not record live button or axis values. Logs remain local; review them before sharing. On first launch after this change, existing data is moved from `%LOCALAPPDATA%\Kontrol\device-inspector` when present.
 
 ## Repository layout
 

@@ -5,13 +5,16 @@ namespace Kontrol.DeviceInspector;
 
 internal static class ControllerCatalog
 {
-    private static readonly string CatalogPath = Path.Combine(AppContext.BaseDirectory, "Assets", "ReferenceData", "gamecontrollerdb.txt");
+    private const string CatalogResourceName = "DeviceInspector.Assets.ReferenceData/gamecontrollerdb.txt";
 
     public static async Task<ControllerCatalogSnapshot> LoadAsync()
     {
         try
         {
-            string contents = await File.ReadAllTextAsync(CatalogPath);
+            using Stream? stream = typeof(ControllerCatalog).Assembly.GetManifestResourceStream(CatalogResourceName);
+            if (stream is null) throw new FileNotFoundException("The bundled SDL reference data is missing.");
+            using var reader = new StreamReader(stream);
+            string contents = await reader.ReadToEndAsync();
             return new ControllerCatalogSnapshot(Parse(contents), null, "Bundled SDL community database (offline snapshot)");
         }
         catch (Exception ex)

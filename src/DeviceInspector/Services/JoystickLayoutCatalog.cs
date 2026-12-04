@@ -8,7 +8,7 @@ namespace Kontrol.DeviceInspector;
 
 internal static class JoystickLayoutCatalog
 {
-    private static readonly string CatalogRoot = Path.Combine(AppContext.BaseDirectory, "Assets", "DeviceCatalog");
+    private const string CatalogResourcePrefix = "DeviceInspector.Assets.DeviceCatalog/";
 
     public static async Task<JoystickLayoutResult> FindAsync(DeviceEntry device)
     {
@@ -52,7 +52,8 @@ internal static class JoystickLayoutCatalog
     {
         try
         {
-            string index = await File.ReadAllTextAsync(Path.Combine(CatalogRoot, "index.gob"));
+            string? index = await ReadCatalogTextAsync(CatalogResourcePrefix + "index.gob");
+            if (index is null) throw new FileNotFoundException("The bundled catalog index is missing.");
             return (index, "Bundled Joystick Gobloon catalog (offline snapshot)");
         }
         catch (Exception ex)
@@ -64,16 +65,28 @@ internal static class JoystickLayoutCatalog
     private static async Task<string?> LoadCatalogFileAsync(string profilePath, CatalogFile file, bool asFilePath = false)
     {
         if (!IsSafeRelativePath(profilePath) || !IsSafeRelativePath(file.Path)) return null;
-        string localPath = Path.GetFullPath(Path.Combine(CatalogRoot, profilePath.Replace('/', Path.DirectorySeparatorChar), file.Path.Replace('/', Path.DirectorySeparatorChar)));
-        string catalogRoot = Path.GetFullPath(CatalogRoot) + Path.DirectorySeparatorChar;
-        if (!localPath.StartsWith(catalogRoot, StringComparison.OrdinalIgnoreCase)) return null;
         try
         {
-            byte[] data = await File.ReadAllBytesAsync(localPath);
-            if (data.Length == 0 || data.Length > 8_000_000 || !Verify(data, file.Sha256)) return null;
-            return asFilePath ? localPath : Encoding.UTF8.GetString(data);
+            string resourceName = GetCatalogResourceName(profilePath, file.Path);
+            using Stream? stream = typeof(JoystickLayoutCatalog).Assembly.GetManifestResourceStream(resourceName);
+            if (stream is null || stream.Length == 0 || stream.Length > 8_000_000) return null;
+            byte[] data = new byte[(int)stream.Length];
+            await stream.ReadExactlyAsync(data);
+            if (!Verify(data, file.Sha256)) return null;
+            return asFilePath ? resourceName : Encoding.UTF8.GetString(data);
         }
         catch { return null; }
+    }
+
+    private static string GetCatalogResourceName(string profilePath, string filePath) =>
+        CatalogResourcePrefix + profilePath.Replace('/', '\\') + "\\" + filePath.Replace('/', '\\');
+
+    private static async Task<string?> ReadCatalogTextAsync(string resourceName)
+    {
+        using Stream? stream = typeof(JoystickLayoutCatalog).Assembly.GetManifestResourceStream(resourceName);
+        if (stream is null || stream.Length == 0 || stream.Length > 8_000_000) return null;
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: false);
+        return await reader.ReadToEndAsync();
     }
 
     private static bool Verify(byte[] data, string expectedSha) =>

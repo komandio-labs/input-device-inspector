@@ -49,12 +49,18 @@ jobs:
             --runtime win-x64 `
             --self-contained true `
             --output publish/win-x64
-      - name: Package app and offline assets
+      - name: Verify and prepare single-file release executable
         shell: pwsh
         run: |
-          $archive = "Input-Device-Inspector-v${{ steps.version.outputs.version }}-win-x64.zip"
-          Compress-Archive -Path "publish/win-x64/*" -DestinationPath $archive -CompressionLevel Optimal
-          "archive=$archive" >> $env:GITHUB_OUTPUT
+          $publishDirectory = "publish/win-x64"
+          $publishedFiles = @(Get-ChildItem -LiteralPath $publishDirectory -File -Recurse)
+          if ($publishedFiles.Count -ne 1 -or $publishedFiles[0].Name -ne "DeviceInspector.exe") {
+            $listing = $publishedFiles | ForEach-Object { $_.FullName }
+            throw "Expected one bundled executable, but publish output contained: $($listing -join ', ')"
+          }
+          $executable = "Input-Device-Inspector-v${{ steps.version.outputs.version }}-win-x64.exe"
+          Copy-Item -LiteralPath $publishedFiles[0].FullName -Destination $executable
+          "executable=$executable" >> $env:GITHUB_OUTPUT
         id: package
       - name: Read release notes from changelog
         shell: pwsh
@@ -81,6 +87,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$env:GITHUB_REF_NAME" `
-            "${{ steps.package.outputs.archive }}" `
+            "${{ steps.package.outputs.executable }}" `
             --title "Input Device Inspector v${{ steps.version.outputs.version }}" `
             --notes-file "${{ steps.notes.outputs.notes_path }}"

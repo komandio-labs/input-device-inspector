@@ -7,15 +7,9 @@ namespace Kontrol.DeviceInspector;
 
 internal static class CustomDeviceProfileStore
 {
-    private static readonly string[] LegacyProfileDirectories =
-    [
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kontrol", "DeviceInspector", "Profiles"),
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kontrol", "device-inspector", "Profiles")
-    ];
-    private static readonly string ProfileDirectory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Kontrol", "device-inspector", "profiles");
+    private static readonly string ProfileDirectory = ApplicationDataPaths.ProfilesDirectory;
     private static readonly object MigrationLock = new();
+    private static readonly SemaphoreSlim SaveGate = new(1, 1);
     private static bool _legacyProfilesMigrated;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -87,11 +81,31 @@ internal static class CustomDeviceProfileStore
 
     public static async Task SaveAsync(CustomDeviceProfile profile)
     {
-        MigrateLegacyProfiles();
-        Directory.CreateDirectory(ProfileDirectory);
-        string path = GetProfileFilePath(profile);
-        await using var stream = File.Create(path);
-        await JsonSerializer.SerializeAsync(stream, profile, JsonOptions);
+        byte[] profileJson = JsonSerializer.SerializeToUtf8Bytes(profile, JsonOptions);
+        await SaveGate.WaitAsync();
+        string? temporaryPath = null;
+        try
+        {
+            MigrateLegacyProfiles();
+            Directory.CreateDirectory(ProfileDirectory);
+            string path = GetProfileFilePath(profile);
+            temporaryPath = path + ".tmp";
+            await using (var stream = new FileStream(temporaryPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+            {
+                await stream.WriteAsync(profileJson);
+                await stream.FlushAsync();
+            }
+            File.Move(temporaryPath, path, overwrite: true);
+            temporaryPath = null;
+        }
+        finally
+        {
+            if (temporaryPath is not null)
+            {
+                try { File.Delete(temporaryPath); } catch { }
+            }
+            SaveGate.Release();
+        }
     }
 
     private static void MigrateLegacyProfiles()
@@ -100,17 +114,6 @@ internal static class CustomDeviceProfileStore
         lock (MigrationLock)
         {
             if (_legacyProfilesMigrated) return;
-            if (LegacyProfileDirectories.Any(Directory.Exists))
-            {
-                Directory.CreateDirectory(ProfileDirectory);
-                foreach (string legacyPath in LegacyProfileDirectories
-                             .Where(Directory.Exists)
-                             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.json")))
-                {
-                    string destinationPath = Path.Combine(ProfileDirectory, Path.GetFileName(legacyPath));
-                    if (!File.Exists(destinationPath)) File.Copy(legacyPath, destinationPath);
-                }
-            }
             NormalizeProfileFileNames();
             _legacyProfilesMigrated = true;
         }
@@ -182,6 +185,7 @@ internal sealed class CustomDeviceProfile
     public int ExpectedAxes { get; set; }
     public int ExpectedHats { get; set; }
     public string CoverageSummary { get; set; } = "Physical coverage is unconfirmed.";
+    public Dictionary<string, bool> AxisInversions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public List<CustomDeviceControl> Controls { get; set; } = [];
 }

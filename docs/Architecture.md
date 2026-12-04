@@ -24,6 +24,6 @@ The app is offline at runtime. Device scans and input sampling run outside the W
 
 ## Data boundaries
 
-Bundled model references are read from `Assets/`; user-created profiles are saved under `%LOCALAPPDATA%/Kontrol/device-inspector/profiles`. The Profiles button opens this directory. The app does not upload diagnostics or profile data. Users explicitly export a support package when they choose to share it.
+Bundled model references are read from `Assets/`; user-created profiles are saved under `%LOCALAPPDATA%/DeviceInspector/profiles`, with rolling logs under `%LOCALAPPDATA%/DeviceInspector/logs`. The Profiles and Logs buttons open their respective directories. On startup, data from the former `%LOCALAPPDATA%/Kontrol/device-inspector` location is moved to the standalone app-data root. The app does not upload diagnostics or profile data. Users explicitly export a support package when they choose to share it.
 
 The technical details and support report retain API-level information such as DirectInput objects and state values. The overview focuses on mapped or user-recorded physical controls.

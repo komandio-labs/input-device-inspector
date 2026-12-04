@@ -22,7 +22,7 @@ git push origin v0.1.0
 
 For the initial release, push **`v0.1.0`**. For later releases, replace both occurrences of `0.1.0` with the version in the project file and changelog (for example, tag `v0.1.1` for version `0.1.1`).
 
-The `Windows Release` workflow publishes a self-contained `win-x64` build and creates a GitHub Release using the matching changelog entry. Download and extract `Input-Device-Inspector-v<version>-win-x64.zip`, then run `DeviceInspector.exe` from the extracted folder. The ZIP includes the bundled offline reference data that the application needs alongside the executable.
+The `Windows Release` workflow publishes one self-contained `win-x64` executable and creates a GitHub Release using the matching changelog entry. Download `Input-Device-Inspector-v<version>-win-x64.exe` and double-click it; users do not need to install the .NET runtime or extract supporting files. The offline device catalogs, images, and mappings are bundled into the executable. Native runtime libraries are extracted automatically to the user's temporary .NET bundle cache when the app starts.
 
 ## Workflow behavior
 

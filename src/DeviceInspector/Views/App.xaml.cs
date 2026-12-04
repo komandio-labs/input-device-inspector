@@ -25,6 +25,13 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        string? migrationWarning = ApplicationDataPaths.MigrateLegacyData();
+        ApplicationLog.Info("app.start", $"version={typeof(App).Assembly.GetName().Version?.ToString(3) ?? "unknown"}; runtime={RuntimeInformation.FrameworkDescription}; os={RuntimeInformation.OSDescription}");
+        if (migrationWarning is not null) ApplicationLog.Warning("app-data.migration-incomplete", migrationWarning);
+        DispatcherUnhandledException += (_, args) => ApplicationLog.Error("app.dispatcher-unhandled", args.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            ApplicationLog.Error("app.domain-unhandled", args.ExceptionObject as Exception ?? new Exception(args.ExceptionObject?.ToString() ?? "Unknown unhandled exception"));
+        TaskScheduler.UnobservedTaskException += (_, args) => ApplicationLog.Error("app.unobserved-task", args.Exception);
         try
         {
             _instanceMutex = new Mutex(initiallyOwned: true, MutexName, out bool createdNew);
@@ -37,6 +44,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
+            ApplicationLog.Error("app.single-instance-init-failed", ex);
             AppDialog.Show(null, $"Input Device Inspector could not enforce single-instance behavior.\n\n{ex.Message}",
                 "Startup failed", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
@@ -45,6 +53,7 @@ public partial class App : Application
 
         if (!_ownsMutex)
         {
+            ApplicationLog.Info("app.instance-forwarded");
             ForwardActivationToExistingInstance();
             _instanceMutex?.Dispose();
             _instanceMutex = null;
@@ -69,6 +78,7 @@ public partial class App : Application
         }
         _instanceMutex?.Dispose();
         _instanceMutex = null;
+        ApplicationLog.Info("app.exit", $"exitCode={e.ApplicationExitCode}");
         base.OnExit(e);
     }
 
